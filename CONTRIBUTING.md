@@ -1,0 +1,42 @@
+# Contributing
+
+Rules for anyone changing this repo, human or agent. Design rules live in
+[docs/architecture.md](docs/architecture.md); this file covers branches, conflicts and pull requests.
+
+## Branches
+
+- `main` always works. Nobody pushes to it directly; every change arrives through a pull request.
+- One task, one branch, one pull request. Branches live a day or two, then are deleted on merge.
+- Name: `<type>/<short-slug>`, where type is `feat`, `fix`, `docs` or `chore`.
+  Example: `feat/pg-bronze-loader`.
+- Parallel agents each work in their own git worktree on their own branch, never in a shared checkout:
+  `git worktree add ../pe-data-platform-<slug> -b <type>/<slug>`.
+
+## Avoiding merge conflicts
+
+- **Keep branches small.** Aim for under ~400 changed lines; split larger work into several PRs.
+- **Rebase often.** `git fetch && git rebase origin/main` before opening a PR and before merging.
+- **One open branch per area.** Areas follow the architecture layers:
+
+  | Area | Paths |
+  |---|---|
+  | Ingestion | `src/pe_platform/`, `tests/` |
+  | Transformations | `dbt/` |
+  | Infrastructure | `docker/`, `docker-compose.yml`, `scripts/` |
+  | Docs | `docs/`, `README.md`, `CONTRIBUTING.md` |
+
+- **Shared files are changed by one open branch at a time:** `src/pe_platform/definitions.py`,
+  `docker-compose.yml`, `pyproject.toml`, `docker/postgres/init.sh`, `docs/architecture.md`.
+  Check open PRs before editing one; if another branch has it, wait for that merge and rebase.
+- If these files keep conflicting, split them (for example, one assets module per source that
+  `definitions.py` only collects).
+
+## Pull requests
+
+- The author (usually an agent) opens the PR, reviews its own diff, fixes what it finds, and
+  fills in the template. **Agents never merge.** The owner reviews and merges.
+- CI must pass: `ruff check` and `pytest`.
+- **Squash merge** only, so each PR is one commit on `main`. The PR title becomes the commit
+  message: `<type>: <what changed>`.
+- Prove it works: paste test output, and a Dagster run result when pipeline behaviour changes.
+- A change to a decision, layer contract or naming rule updates `docs/architecture.md` in the same PR.

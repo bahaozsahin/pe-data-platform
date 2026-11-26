@@ -69,7 +69,7 @@ def discover_adv(start_year: int) -> list[RemoteFile]:
 
 def parse_form_d_links(html: str, start_year: int) -> list[tuple[str, str, str]]:
     links = {}
-    for href in re.findall(r'href="([^"]+?_d(?:_\d+)?\.zip)"', html, flags=re.I):
+    for href in re.findall(r'href="([^"]+?_d(?:_\d+)?\.zip)"', html, flags=re.IGNORECASE):
         name = href.rsplit("/", 1)[-1].lower()
         match = re.match(r"(\d{4})q([1-4])_d", name)
         if match and int(match[1]) >= start_year:
