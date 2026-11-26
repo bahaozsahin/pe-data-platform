@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pe-platform"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "dagster==1.13.31",
+  "dagster-webserver==1.13.31",
+  "dagster-postgres==0.29.31",
+  "boto3==1.44.9",
+  "httpx==0.28.1",
+  "psycopg[binary]==3.3.9",
+  "pyarrow==26.0.1",
+  "tenacity==9.2.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
