@@ -3,3 +3,9 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .venv/
+
+# Claude Code: share project instructions, settings and skills; keep local state out
+.claude/*
+!.claude/CLAUDE.md
+!.claude/settings.json
+!.claude/skills/

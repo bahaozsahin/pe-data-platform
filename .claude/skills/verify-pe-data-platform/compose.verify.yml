@@ -1,0 +1,11 @@
+# Override for the disposable verification stack: own image tag, no clash with the real ports.
+services:
+  postgres:
+    ports: !reset []
+  seaweedfs:
+    ports: !reset []
+  dagster-webserver:
+    image: pe-verify-dagster:local
+    ports: !override ["127.0.0.1:${VERIFY_PORT:-3100}:3000"]
+    environment:
+      ADV_START_YEAR: "2026"
