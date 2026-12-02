@@ -18,7 +18,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0"]
+dev = ["pytest==9.2.0", "ruff==0.17.0"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Windows bind mounts show every file as executable inside the container.
+extend-ignore = ["EXE002"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -2,11 +2,24 @@
 
 A local, open-source batch pipeline over public US private-markets filings.
 
+```mermaid
+flowchart LR
+    adv["Form ADV<br>monthly"] --> raw
+    fd["Form D<br>quarterly"] --> raw
+    subgraph lake["SeaweedFS (S3 API)"]
+        raw["raw<br>immutable zips"] --> bronze["bronze<br>Parquet"]
+    end
+    subgraph pg["Postgres"]
+        pgb["bronze"] --> stg["staging (dbt)"] --> marts["marts (dbt)"]
+    end
+    bronze --> pgb
+    marts --> bi["Superset"]
+
+    classDef planned stroke-dasharray: 5 5
+    class pgb,stg,marts planned
 ```
-Form ADV (monthly)  --> raw (immutable zips) --> bronze (Parquet) --> [next: dbt + DuckDB] --> Postgres marts --> Superset
-Form D (quarterly)  -/        SeaweedFS (S3 API)
-                              Dagster orchestrates; Postgres `ops` keeps ingestion state
-```
+
+Dagster orchestrates every step; Postgres `ops` keeps ingestion state. Dashed boxes are next.
 
 ## Run
 
@@ -32,10 +45,14 @@ Tests: `docker compose exec dagster-webserver pytest tests`
 
 ## Design notes
 
+Full reference: [docs/architecture.md](docs/architecture.md).
+
 - **Revisions:** upstream republishes old months, so a file's identity is name + upload time + size.
   Every revision stays in `raw/`; `bronze/` holds the newest one.
 - **Idempotent:** state is written after the data, so interrupted runs can simply be rerun.
 - **Bronze is all text:** typing belongs in the dbt staging layer.
+- **Postgres holds everything after bronze:** the lake is the archive; dbt (dbt-postgres) builds
+  `staging` and `marts` in the warehouse.
 - **Bad rows:** quarantined in `rejects/`; systematic breakage fails the run.
 - **Adviser to offering link:** `*_schedule_d_7b1a22` maps a fund (`FilingID`, `ReferenceID`) to a
   Form D file number.
