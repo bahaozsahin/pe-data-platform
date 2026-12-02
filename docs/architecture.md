@@ -72,6 +72,13 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
 
+**Code layout.** `src/pe_platform/definitions.py` only collects. Each source or layer is a module in
+`src/pe_platform/assets/` that exposes `assets` and, when it has one, `job` and `schedule`:
+`form_adv.py`, `form_d.py` (raw → bronze → `pg_bronze_*` per source), `common.py` (steps shared by
+file sources), and later `dbt.py` and `entity_resolution.py`. Layer is part of the asset name
+(`raw_`, `bronze_`, `pg_bronze_`), group and job are per source. Add a module to `MODULES` in
+`definitions.py` to register it.
+
 ## Data model (*planned*, draft)
 
 The core question: which private funds raise money, who advises them, and how big they are.
@@ -106,6 +113,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
+| One Dagster module per source or layer | Parallel branches add modules instead of editing one shared file; asset keys do not depend on the module. | A source needs shared state with another. |
 | Superset without Redis/Celery | Single local user; file cache is enough. | More than one user. |
 
 ## Build order

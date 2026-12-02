@@ -25,11 +25,13 @@ Rules for anyone changing this repo, human or agent. Design rules live in
   | Infrastructure | `docker/`, `docker-compose.yml`, `scripts/` |
   | Docs | `docs/`, `README.md`, `CONTRIBUTING.md` |
 
-- **Shared files are changed by one open branch at a time:** `src/pe_platform/definitions.py`,
-  `docker-compose.yml`, `pyproject.toml`, `docker/postgres/init.sh`, `docs/architecture.md`.
+- **Shared files are changed by one open branch at a time:** `docker-compose.yml`,
+  `pyproject.toml`, `docker/postgres/init.sh`, `docs/architecture.md`.
   Check open PRs before editing one; if another branch has it, wait for that merge and rebase.
-- If these files keep conflicting, split them (for example, one assets module per source that
-  `definitions.py` only collects).
+- **Dagster code is split per source or layer** in `src/pe_platform/assets/`. A new source or layer
+  is a new module there plus one line in `definitions.py`, which only collects, so parallel
+  branches rarely touch the same file.
+- If other files keep conflicting, split them the same way.
 
 ## Pull requests
 
