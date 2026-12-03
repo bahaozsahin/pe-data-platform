@@ -34,6 +34,8 @@ docker compose up -d                    # add `--profile bi` (also to build) for
 | Dagster | http://localhost:3000 | none |
 | Superset | http://localhost:8088 | `admin` / `SUPERSET_ADMIN_PASSWORD` in `.env` |
 | SeaweedFS S3 | http://localhost:8333 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` |
+| SeaweedFS file browser | http://localhost:8888/buckets/lake/ | none |
+| SeaweedFS cluster status | http://localhost:9333 | none |
 | Postgres | localhost:5432 | see `docker/postgres/init.sh` |
 
 Launch `form_adv_job` or `form_d_job` from Dagster. Schedules exist but are off by default.
