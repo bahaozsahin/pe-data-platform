@@ -1,0 +1,26 @@
+"""Form D (quarterly): upstream -> raw -> bronze."""
+import os
+
+import dagster as dg
+
+from pe_platform import ingest, sources
+from pe_platform.assets import common
+
+
+@dg.asset(group_name="form_d", kinds={"s3"})
+def raw_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+    """Every published revision of the quarterly Form D archives."""
+    headers = sources.sec_headers()
+    files = sources.discover_form_d(int(os.environ["FORM_D_START_YEAR"]))
+    return common.download_new(context, "form_d", files, headers)
+
+
+@dg.asset(group_name="form_d", deps=[raw_form_d], kinds={"parquet"})
+def bronze_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+    """One Parquet dataset per Form D table, partitioned by quarter, all columns as text."""
+    return common.load_bronze(context, "form_d", ingest.form_d_table_name, "\t")
+
+
+assets = [raw_form_d, bronze_form_d]
+job = dg.define_asset_job("form_d_job", dg.AssetSelection.groups("form_d"))
+schedule = dg.ScheduleDefinition(job=job, cron_schedule="30 6 * * *")
