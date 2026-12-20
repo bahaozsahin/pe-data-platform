@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** Establish versioned warehouse migrations, then load Form ADV
-into Postgres. A corrected month must be safe to replay and easy to compare with its predecessor.
+**Phase 1 in progress.** Next, record each revision's table inventory and compare
+successive deliveries before loading Form ADV into Postgres.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -26,10 +26,12 @@ when splitting a phase into PRs.
 
 #### Revision history
 
-- [ ] Create `bronze`, `staging` and warehouse load tracking through a new migration.
-  Keep each archive's original source marker, checksum and immutable raw key. Separate
-  upstream modification time, when available, from download, Parquet and warehouse times.
-  Leave unknown upstream times null. An ETag alone does not establish a publication date.
+- [x] Create `bronze` and `staging`. Preserve source URLs and original markers alongside
+  archive checksums and raw keys. Record download and Parquet run IDs separately.
+  Keep unknown source times and legacy provenance null.
+- [x] Define [load history](architecture.md#revision-history) in `ops.warehouse_load` and
+  expose the latest committed load per period in `ops.current_warehouse_revision`.
+  Verify replays, pending corrections and rolled-back replacements with SQL fixtures.
 - [ ] Record every completed revision's table inventory in `ops.bronze_table`, including
   Parquet key, accepted and rejected counts and a deterministic content checksum.
   Define how checksums handle row order, duplicate rows, schema changes, nulls and blanks.
@@ -48,7 +50,9 @@ when splitting a phase into PRs.
 - [ ] Replace a period with transactional delete and `COPY`. Handle tables missing from a
   replacement archive so rows from an older revision cannot survive unnoticed.
 - [ ] Compare each table with its Parquet row count and the period total with
-  `ops.ingestion_file.bronze_rows` for the selected revision. Mark the load complete last.
+  `ops.ingestion_file.bronze_rows` for the selected revision. Append the successful
+  `ops.warehouse_load` record last in the replacement transaction. Verify the current
+  revision against actual warehouse rows after an initial load, a correction and a replay.
 
 **Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
 replacement leaves the previous data intact. Demonstrate recovery, schema evolution and

@@ -87,8 +87,9 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
 
 Full reference: [docs/architecture.md](docs/architecture.md).
 
-- **Revisions:** upstream republishes old months, so a file's identity is name + upload time + size.
-  Every revision stays in `raw/`; `bronze/` holds the newest one.
+- **[Revision history](docs/architecture.md#revision-history)** tracks each archive by source,
+  filename and version. New downloads preserve the original SEC marker and Dagster run IDs
+  in `ops.ingestion_file`. Warehouse load history stays empty until the Postgres loader ships.
 - **Idempotent:** state is written after the data, so interrupted runs can simply be rerun.
 - **Bronze is all text:** typing belongs in the dbt staging layer.
 - **Postgres holds everything after bronze:** the lake is the archive; dbt (dbt-postgres) builds
