@@ -1,0 +1,166 @@
+# Roadmap
+
+**Next up — Phase 1.** Load the existing Form ADV Parquet files into Postgres and prove
+that a corrected month can replace the previous revision safely.
+
+| Release | Question | Deliverable |
+|---|---|---|
+| [v1.0](#v10-form-d-fundraising) | How do new Form D notices and reported amounts sold vary by industry and fund type? | A tested filing mart and a reproducible Superset dashboard |
+| [v1.1](#v11-private-funds-and-advisers) | Which private funds can we link to those filings, and who advises them? | Fund snapshots, a measured linkage rate and a second dashboard |
+
+Work through the phases in order. Check off tasks as their PRs merge and link the
+verification results at the end of each phase. Update [architecture.md](architecture.md)
+in the PR that changes the relevant component. Follow the [contribution guide](../CONTRIBUTING.md)
+when splitting a phase into PRs.
+
+## v1.0 Form D fundraising
+
+### Phase 1 — Load Postgres bronze
+
+- [ ] Create `bronze`, `staging` and warehouse load tracking for fresh and existing databases.
+- [ ] Add a shared loader and the `pg_bronze_form_adv` and `pg_bronze_form_d` Dagster assets.
+  Preserve text, original headers, source file, version and period. Support new columns.
+- [ ] Replace a period with transactional delete and `COPY`. Handle tables missing from a
+  replacement archive so rows from an older revision cannot survive unnoticed.
+- [ ] Compare each table with its Parquet row count and the period total with
+  `ops.ingestion_file.bronze_rows` for the selected revision. Mark the load complete last.
+
+**Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
+replacement leaves the previous data intact. Test successful recovery and schema changes.
+
+### Phase 2 — Validate Form D on real archives
+
+- [ ] Run `form_d_job` with the [SEC contact configured locally](../README.md#run).
+  Verify archive discovery, revision markers, table names, headers, encoding and delimiters.
+- [ ] Reconcile accepted and rejected rows by table. Investigate missing tables and
+  unexpected rejects before using the data for modelling.
+- [ ] Profile accessions, issuer sequences, primary issuer flags, CIKs and file numbers.
+  Record how amendments, blank fields and indefinite offering amounts appear.
+- [ ] Turn observed edge cases into small synthetic regression fixtures.
+
+**Done when** a quarter reaches Postgres, an unchanged rerun downloads no archives,
+and the proposed staging keys and conversion rules have been checked against real rows.
+
+### Phase 3 — Build dbt staging and automated checks
+
+- [ ] Pin dbt Core, dbt-postgres and dagster-dbt. Configure credentials through the
+  environment and register model dependencies on the Postgres bronze assets in Dagster.
+- [ ] Declare bronze sources. Stage submissions, issuers and offerings in `staging`.
+  Document each model's grain, column types and rules for missing or invalid values.
+- [ ] Add dbt unit tests for leading zeros, whitespace, dates, numeric conversions and
+  indefinite amounts. Distinguish a reported zero from an unknown or invalid value.
+- [ ] Add dbt data tests for required fields, valid codes and key uniqueness. Test issuers
+  on the **combination** of accession and issuer sequence. Reconcile rows by source period.
+- [ ] Run the [test plan](#data-quality-and-testing) in CI and through Dagster. Demonstrate
+  that a blocking test failure identifies the model and skips dependent models.
+- [ ] Track counts, null rates and the latest available source period in Dagster. Test that
+  a warning is visible without blocking a valid build.
+
+**Done when** a clean fixture build and a real quarter both pass `dbt build`. A deliberately
+invalid fixture must fail the intended test and pass again after correction.
+
+### Phase 4 — Model filings and issuers
+
+- [ ] Build `dim_issuer` using the validated issuer key and a documented rule for name changes.
+- [ ] Build `fct_offering` at one row per filing accession. Retain amendments and distinguish
+  filing date from first sale date. Define the treatment of missing or multiple primary issuers.
+- [ ] Test fact and dimension keys, foreign keys and filing types. Check that the issuer
+  join preserves the accession set and reported amounts by period.
+- [ ] Test one new notice followed by an amendment and a filing with multiple issuers.
+  Document which filings contribute to each dashboard measure.
+
+**Done when** filing counts and amounts reconcile with independent SQL over staging.
+An amendment cannot count as a new notice or add its full reported amount to new sales.
+
+### Phase 5 — Build the fundraising dashboard
+
+- [ ] Connect Superset as `bi_reader`. Verify it can query marts and cannot read bronze or staging.
+- [ ] Show new notices, amendments, distinct issuers and median reported amounts sold.
+  Add filters for period, industry and fund type. Explain the population behind each metric.
+- [ ] Compare filtered and unfiltered results with SQL. Export the dashboard without credentials
+  and restore it in a fresh Superset instance.
+
+**Done when** the restored dashboard reproduces the verified figures and a reader can
+distinguish reported amounts sold from capital raised during a quarter.
+
+### Phase 6 — Verify the complete pipeline
+
+- [ ] Start from a clean checkout and isolated Docker volumes. Run ingestion, transformation,
+  tests and dashboard restoration using the documented steps.
+- [ ] Repeat without source changes. Compare archive downloads, loaded periods, row counts
+  and dashboard results. Exercise a corrected revision and recovery after a failed check.
+- [ ] Record dataset dates, archive sizes, rows by layer, rejects, test outcomes, initial
+  and repeat runtimes, and peak memory with the machine configuration and commit.
+
+**Done when** another run reproduces the results for the same inputs, and any differences
+caused by new SEC revisions can be traced to their source files.
+
+### Phase 7 — Document v1.0
+
+- [ ] Lead the README with the question, dashboard screenshot, measured results and quick start.
+- [ ] Show the implemented pipeline and model lineage. Include an example query, metric
+  definitions, quality checks, known limitations and recovery steps.
+- [ ] Check the instructions from a fresh clone and link the release to the verified commit.
+
+**Done when** a reader can recreate the dashboard and trace one displayed figure back
+through the mart, staging model and bronze table to an SEC filing.
+
+## Data quality and testing
+
+Add tests alongside each component. Keep live SEC requests out of pull request CI.
+
+| Where | What runs | What it proves |
+|---|---|---|
+| Every PR | Ruff and pytest | Discovery, parsing, revision selection and reject handling behave as expected |
+| CI with disposable Postgres | Loader integration tests and `dbt build` on synthetic bronze inputs | Transactions, transformation logic, model dependencies and data tests work together |
+| Isolated Dagster run | Real ingestion, warehouse reconciliation and `dbt build` | Actual SEC data satisfies the contracts and unchanged reruns are safe |
+| Dashboard verification | Independent SQL and a clean import | Filters, joins and displayed measures agree with the warehouse |
+
+**Fail the build** for broken keys, orphaned required relationships, unexplained row loss,
+duplicated amounts or violations of the existing ingestion reject gate. Use `unique`,
+`not_null`, `relationships` and `accepted_values` where applicable. Write custom SQL tests
+that return offending rows for composite keys, reconciliation and business rules.
+
+**Investigate warnings** for unusual volumes, rising optional-field null rates or late
+source periods. Establish baselines from observed data and the source's publication cadence
+before setting thresholds. Record the affected period, check and count in Dagster.
+
+**Example regression test.** A new notice reports $100 sold and lists two issuers.
+An amendment later reports $150 sold. Expect two filing rows, one new notice, one
+amendment and $100 sold on the original notice. Neither the second issuer nor the
+amendment should increase the amount attributed to that notice.
+
+Reproduce data failures with small fixtures, correct the cause and rerun the affected
+models and their downstream dependencies. Keep the fixtures as regression tests.
+
+## v1.1 Private funds and advisers
+
+### Phase 8 — Model Form ADV
+
+- [ ] Stage adviser filings, private fund records and Schedule D fund-to-file mappings.
+- [ ] Build `dim_adviser`, `dim_private_fund` and `fct_fund_snapshot`. Verify identifiers,
+  reporting dates and the treatment of repeated filings before choosing the snapshot key.
+
+**Done when** each snapshot has a tested grain and fund counts and assets reconcile to ADV.
+
+### Phase 9 — Link funds to Form D
+
+- [ ] Build `bridge_fund_offering` from Schedule D 7.B.1(a)(22). Preserve original file
+  numbers and test normalization, duplicate mappings and one-to-many relationships.
+- [ ] Report matched, unmatched and ambiguous mappings by period with an explicit denominator.
+  Test that joining through the bridge cannot silently multiply financial measures.
+
+**Done when** a sampled match can be traced to both filings and unmatched funds remain visible.
+
+### Phase 10 — Show adviser and fund activity
+
+- [ ] Add a dashboard for advisers, fund assets, linked filings and match coverage.
+- [ ] Label reporting dates and keep fund assets separate from amounts sold. Check totals
+  against SQL for funds with multiple filings and funds without a match.
+
+**Done when** the restored dashboard shows both the results and the limits of the linkage.
+
+## Later work
+
+Use measured gaps to prioritize Splink entity resolution, incremental dbt models and query
+tuning. Evaluate CalPERS performance data and BDC holdings as separate extensions.
