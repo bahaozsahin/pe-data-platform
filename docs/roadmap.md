@@ -1,7 +1,7 @@
 # Roadmap
 
-**Next up — Phase 1.** Load the existing Form ADV Parquet files into Postgres and prove
-that a corrected month can replace the previous revision safely.
+**Phase 1 in progress.** Establish versioned warehouse migrations, then load Form ADV
+into Postgres. A corrected month must be safe to replay and easy to compare with its predecessor.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -17,7 +17,32 @@ when splitting a phase into PRs.
 
 ### Phase 1 — Load Postgres bronze
 
-- [ ] Create `bronze`, `staging` and warehouse load tracking for fresh and existing databases.
+#### Warehouse migrations
+
+- [x] Run [dbmate](../README.md#warehouse-migrations) before Dagster starts. Record the
+  version, application time and database role for each migration in `ops.schema_migrations`.
+- [x] Verify fresh installation, adoption of an existing volume without losing ingestion
+  history, a no-op rerun and recovery from a failed transactional migration.
+
+#### Revision history
+
+- [ ] Create `bronze`, `staging` and warehouse load tracking through a new migration.
+  Keep each archive's original source marker, checksum and immutable raw key. Separate
+  upstream modification time, when available, from download, Parquet and warehouse times.
+  Leave unknown upstream times null. An ETag alone does not establish a publication date.
+- [ ] Record every completed revision's table inventory in `ops.bronze_table`, including
+  Parquet key, accepted and rejected counts and a deterministic content checksum.
+  Define how checksums handle row order, duplicate rows, schema changes, nulls and blanks.
+- [ ] Reconstruct missing inventories from archived ZIPs. Check current Parquet lineage
+  before reuse. Coordinate lake writes and warehouse reads for each source period.
+- [ ] Expose `ops.revision_history` with previous and current revision identities, timestamps,
+  raw keys, row deltas and tables added, removed, changed or unchanged. Distinguish the
+  revision currently in Postgres from a newer archive still awaiting a successful load.
+- [ ] Test a correction with unchanged row counts, a removed table, an unchanged reissue
+  and a failed replacement. Trace both sides of each comparison to archived inputs.
+
+#### Warehouse loading
+
 - [ ] Add a shared loader and the `pg_bronze_form_adv` and `pg_bronze_form_d` Dagster assets.
   Preserve text, original headers, source file, version and period. Support new columns.
 - [ ] Replace a period with transactional delete and `COPY`. Handle tables missing from a
@@ -26,7 +51,8 @@ when splitting a phase into PRs.
   `ops.ingestion_file.bronze_rows` for the selected revision. Mark the load complete last.
 
 **Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
-replacement leaves the previous data intact. Test successful recovery and schema changes.
+replacement leaves the previous data intact. Demonstrate recovery, schema evolution and
+a revision comparison that identifies which tables changed and when the changes were observed.
 
 ### Phase 2 — Validate Form D on real archives
 
@@ -55,6 +81,11 @@ and the proposed staging keys and conversion rules have been checked against rea
   that a blocking test failure identifies the model and skips dependent models.
 - [ ] Track counts, null rates and the latest available source period in Dagster. Test that
   a warning is visible without blocking a valid build.
+- [ ] For selected entities with verified business keys, compare two revisions of the
+  same source period by replaying archived inputs or capturing history before replacement.
+  Report inserted and deleted keys, changed fields, old and new values, both revision IDs
+  and observation times. Test corrections separately from amendments filed by issuers.
+  Record a reason only when the source provides one.
 
 **Done when** a clean fixture build and a real quarter both pass `dbt build`. A deliberately
 invalid fixture must fail the intended test and pass again after correction.
@@ -140,6 +171,8 @@ models and their downstream dependencies. Keep the fixtures as regression tests.
 - [ ] Stage adviser filings, private fund records and Schedule D fund-to-file mappings.
 - [ ] Build `dim_adviser`, `dim_private_fund` and `fct_fund_snapshot`. Verify identifiers,
   reporting dates and the treatment of repeated filings before choosing the snapshot key.
+- [ ] Extend row comparisons to fund assets and investor counts. Distinguish a correction
+  to a past snapshot from a change reported in a later filing period.
 
 **Done when** each snapshot has a tested grain and fund counts and assets reconcile to ADV.
 

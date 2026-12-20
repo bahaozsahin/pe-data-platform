@@ -17,3 +17,38 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check
       - run: pytest -q tests
+
+  migrations:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Require new files for schema changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git diff --exit-code --no-renames --diff-filter=a "$BASE" HEAD -- db/migrations
+      - name: Apply the warehouse migrations twice
+        run: |
+          python3 scripts/init_env.py
+          docker compose run --rm migrate
+          docker compose run --rm migrate
+          docker compose run --rm migrate status --exit-code
+          docker compose exec -T postgres psql -U warehouse -d warehouse -v ON_ERROR_STOP=1 < tests/warehouse.sql
+      - name: Verify transactional rollback
+        run: |
+          cat > db/migrations/99991231000000_failure.sql <<'SQL'
+          -- migrate:up
+          CREATE TABLE ops.rollback_probe (id int);
+          SELECT 1/0;
+          -- migrate:down
+          SQL
+          if docker compose run --rm migrate > migration.log 2>&1; then
+            echo "Expected the broken migration to fail"
+            exit 1
+          fi
+          grep 'division by zero' migration.log
+          docker compose exec -T postgres psql -U warehouse -d warehouse -Atc \
+            "SELECT to_regclass('ops.rollback_probe') IS NULL AND NOT EXISTS
+             (SELECT FROM ops.schema_migrations WHERE version = '99991231000000')" | grep -x t
