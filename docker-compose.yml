@@ -17,6 +17,7 @@ x-dagster: &dagster
     - ./tests:/app/tests
   depends_on:
     postgres: {condition: service_healthy}
+    migrate: {condition: service_completed_successfully}
     seaweedfs: {condition: service_healthy}
   restart: unless-stopped
 
@@ -39,6 +40,19 @@ services:
       interval: 5s
       retries: 20
     restart: unless-stopped
+
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2.39.0
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://warehouse@postgres:5432/warehouse?sslmode=disable&search_path=ops
+      PGPASSWORD: ${WAREHOUSE_PASSWORD}
+      DBMATE_NO_DUMP_SCHEMA: "true"
+      DBMATE_STRICT: "true"
+    volumes:
+      - ./db/migrations:/db/migrations
+    command: ["migrate"]
 
   seaweedfs:
     image: chrislusf/seaweedfs:4.55
@@ -70,6 +84,7 @@ services:
     command: dagster-daemon run -m pe_platform.definitions
     depends_on:
       postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
       seaweedfs: {condition: service_healthy}
       dagster-webserver: {condition: service_started}
 

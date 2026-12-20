@@ -45,6 +45,44 @@ Form D comes from sec.gov, which asks automated clients for a contact. Set
 
 Tests: `docker compose exec dagster-webserver pytest tests`
 
+## Warehouse migrations
+
+`docker compose up -d` runs dbmate after Postgres is healthy. Both Dagster services wait
+for migrations to succeed before starting. The first migration also adopts databases
+created by the original initialization script and preserves ingestion history.
+
+For an existing installation, let active jobs finish and run these commands from the
+repository root. Stopping Dagster first prevents running services from using a schema
+while it changes.
+
+```sh
+docker compose stop dagster-daemon dagster-webserver
+docker compose up -d
+docker compose run --rm migrate status
+```
+
+If a migration fails, inspect `docker compose logs migrate`. Fix the cause and rerun
+`docker compose up -d`. Each migration uses its own transaction. Earlier successful
+migrations remain applied. Keep the volumes intact.
+
+To change the warehouse schema, generate a file and edit its SQL in
+[`db/migrations/`](db/migrations/). Use the `warehouse` role's permissions and qualify
+schema names explicitly. Apply pending versions in order and check the result.
+
+```sh
+docker compose run --rm migrate new add_revision_history
+docker compose run --rm migrate migrate --strict
+docker compose run --rm migrate status --exit-code
+```
+
+Keep merged migrations unchanged. Add a forward migration for corrections. To see when
+each version ran and which database role applied it, query the migration ledger.
+
+```sh
+docker compose exec -T postgres psql -U warehouse -d warehouse \
+  -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
+```
+
 ## Design notes
 
 Full reference: [docs/architecture.md](docs/architecture.md).

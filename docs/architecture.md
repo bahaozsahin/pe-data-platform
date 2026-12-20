@@ -56,10 +56,28 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | bronze (lake) | `bronze/{source}/{table}/period={p}/data.parquet` | `bronze_form_*` assets | One file per table and period, from the newest revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
 | rejects | `rejects/{source}/{table}/period={p}/rejects.json` | `bronze_form_*` assets | Rows whose field count does not match the header. Deleted when a reload has none. |
 | ops | `ops.ingestion_file` | every ingestion asset | One row per (source, file, version). A stage's timestamp is set only after its data is written. |
+| ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | Mirrors lake bronze: all `text`, upstream column names quoted as-is, plus `_source_file`, `_source_version`, `_period`. Load = delete the period's rows, then `COPY`, in one transaction. A column new upstream is added as `text`; older periods keep `NULL` there. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
+
+## Warehouse migrations
+
+`docker/postgres/init.sh` provisions roles and databases on a new volume. Once Postgres
+is healthy, Compose runs the one-shot `migrate` service as `warehouse`. Its search path
+puts dbmate's ledger in `ops`. Both Dagster services require a successful migration exit
+before startup. Dagster and Superset manage their own metadata databases separately.
+
+The [baseline](../db/migrations/20261220000100_warehouse_baseline.sql) creates the original
+warehouse objects on fresh installations. On older volumes it reuses the ingestion table,
+checks the insert columns and conflict key, and retains existing records. It refuses a
+destructive downgrade. The ledger timestamp records adoption on these installations.
+
+Each SQL file runs in a transaction. Strict ordering rejects late additions with older
+version numbers. CI checks that merged migration files stay unchanged, applies the
+migrations twice, checks BI grants and exercises rollback. Correct deployed schema
+changes with new files. See the [migration commands](../README.md#warehouse-migrations).
 
 ## Orchestration
 
@@ -110,6 +128,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | SeaweedFS for object storage | Apache 2.0, maintained, one light container. MinIO's free edition is in maintenance mode. | It blocks a needed S3 feature. |
 | Plain Parquet, not Iceberg | One writer, one reader. `raw/` + `ops` already give history; safe reruns give atomicity. | A query engine reads the lake directly. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
+| dbmate for warehouse DDL | Versioned SQL gives fresh and existing volumes the same upgrade path. The migration ledger links applied versions to reviewed files in Git. | Schema changes require coordination across multiple deployments. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
