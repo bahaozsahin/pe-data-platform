@@ -55,7 +55,9 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | raw | `raw/{source}/period={p}/version={v}/{file}` | `raw_form_*` assets | Byte-exact upstream zip. Never overwritten or deleted. One object per revision. |
 | bronze (lake) | `bronze/{source}/{table}/period={p}/data.parquet` | `bronze_form_*` assets | One file per table and period, from the newest revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
 | rejects | `rejects/{source}/{table}/period={p}/rejects.json` | `bronze_form_*` assets | Rows whose field count does not match the header. Deleted when a reload has none. |
-| ops | `ops.ingestion_file` | every ingestion asset | One row per (source, file, version). A stage's timestamp is set only after its data is written. |
+| ops | `ops.ingestion_file` | raw and lake bronze assets | One row per (source, file, version). Stage timestamps and run IDs are recorded after the data is written. |
+| ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
+| ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | Mirrors lake bronze: all `text`, upstream column names quoted as-is, plus `_source_file`, `_source_version`, `_period`. Load = delete the period's rows, then `COPY`, in one transaction. A column new upstream is added as `text`; older periods keep `NULL` there. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
@@ -78,6 +80,37 @@ Each SQL file runs in a transaction. Strict ordering rejects late additions with
 version numbers. CI checks that merged migration files stay unchanged, applies the
 migrations twice, checks BI grants and exercises rollback. Correct deployed schema
 changes with new files. See the [migration commands](../README.md#warehouse-migrations).
+
+## Revision history
+
+The [audit migration](../db/migrations/20261220200506_warehouse_revision_audit.sql)
+creates the `bronze` and `staging` schemas. Their tables are still planned. The
+`warehouse` role owns both schemas. BI access remains limited to `marts`.
+
+**Archive identity.** The normalized version still determines the raw path. Store
+the public URL and original marker separately so the source evidence survives normalization.
+
+| Source | Version input | Original marker | `source_modified_at` |
+|---|---|---|---|
+| ADV | Digits from `uploadedOn` plus size | `uploaded_on` | Only when the timestamp specifies an offset |
+| Form D | Normalized ETag, falling back to Last-Modified | `etag` or `last_modified` | Parsed Last-Modified with timezone, even if the ETag identifies the revision |
+
+Discovery rejects distinct known markers that normalize to the same file and version.
+Raw writers lock the object key and recheck ingestion state before uploading. The
+archive checksum and raw key identify the bytes. `download_run_id` and `bronze_run_id`
+link the two lake stages to Dagster. An unchanged rerun preserves both IDs. Older rows
+keep unknown provenance as NULL and continue to use their existing version for deduplication.
+
+**Warehouse history.** The loader will serialize replacements for a source period and
+append a load record after reconciliation in the same transaction. Each record points to
+the exact archive, with a Dagster run ID, start and completion times, verified row and
+table counts, and reason (`initial`, `revision` or `replay`). Failed attempts remain in
+Dagster. The view orders successful loads by completion time, then load ID to break ties.
+A pending download or rolled-back replacement cannot change the current revision.
+
+The warehouse role has no ordinary update, delete or truncate privileges on the load
+history. As table owner it can change privileges. The history is an operational audit
+trail, with no protection against deliberate changes by an administrator.
 
 ## Orchestration
 
@@ -132,12 +165,13 @@ Grains and keys are confirmed against real data when each staging model is built
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
+| Separate successful loads from archive revisions | Replaying an archive adds a processing event without overwriting earlier load evidence. | Failed attempts need independent retention beyond Dagster. |
 | One Dagster module per source or layer | Parallel branches add modules instead of editing one shared file; asset keys do not depend on the module. | A source needs shared state with another. |
 | Superset without Redis/Celery | Single local user; file cache is enough. | More than one user. |
 
 ## Build order
 
-1. Postgres bronze loader (`bronze` and `staging` schemas, `pg_bronze_*` assets, row-count check).
+1. Table inventories and revision comparisons, then the Postgres bronze loader and reconciliation.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.

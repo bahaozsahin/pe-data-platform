@@ -48,7 +48,22 @@ def _fetch(url: str, headers: dict[str, str], target: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def download(remote: RemoteFile, headers: dict[str, str]) -> None:
+def pending_downloads(files: list[RemoteFile], known: dict) -> list[RemoteFile]:
+    """Check both archived and newly discovered markers before writing any raw object."""
+    seen = known.copy()
+    pending = []
+    for remote in files:
+        key = (remote.name, remote.version)
+        marker = (remote.marker_type, remote.marker)
+        if key not in seen:
+            pending.append(remote)
+        elif seen[key] != (None, None) and seen[key] != marker:
+            raise ValueError(f"Revision marker collision: {remote.name} ({remote.version})")
+        seen[key] = marker
+    return pending
+
+
+def download(remote: RemoteFile, headers: dict[str, str], run_id: str) -> None:
     key = f"raw/{remote.source}/period={remote.period}/version={remote.version}/{remote.name}"
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "archive.zip"
@@ -58,15 +73,29 @@ def download(remote: RemoteFile, headers: dict[str, str]) -> None:
         with zipfile.ZipFile(path) as archive:
             if bad := archive.testzip():
                 raise ValueError(f"{remote.name}: corrupt member {bad}")
-        storage.s3().upload_file(str(path), storage.bucket(), key)
-    # State is written last, so an interrupted run is simply retried.
-    with storage.warehouse() as conn:
-        conn.execute(
-            """INSERT INTO ops.ingestion_file
-               (source, file_name, version, period, raw_key, sha256, size_bytes)
-               VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-            (remote.source, remote.name, remote.version, remote.period, key, sha, size),
-        )
+        with storage.warehouse() as conn:
+            # Another run might have archived this key during the download.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+            existing = conn.execute(
+                """SELECT source_marker_type, source_marker, sha256 FROM ops.ingestion_file
+                   WHERE source = %s AND file_name = %s AND version = %s""",
+                (remote.source, remote.name, remote.version),
+            ).fetchone()
+            if existing:
+                marker = (existing["source_marker_type"], existing["source_marker"])
+                if marker != (remote.marker_type, remote.marker) or existing["sha256"] != sha:
+                    raise ValueError(f"Conflicting archive for {key}")
+                return
+            storage.s3().upload_file(str(path), storage.bucket(), key)
+            conn.execute(
+                """INSERT INTO ops.ingestion_file
+                   (source, file_name, version, period, raw_key, sha256, size_bytes,
+                    source_url, source_marker_type, source_marker, source_modified_at,
+                    download_run_id, downloaded_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp())""",
+                (remote.source, remote.name, remote.version, remote.period, key, sha, size,
+                 remote.url, remote.marker_type, remote.marker, remote.modified_at, run_id),
+            )
 
 
 def adv_table_name(member: str) -> str | None:
@@ -109,7 +138,7 @@ def too_many_rejects(rejected: int, accepted: int) -> bool:
 
 
 def to_bronze(
-    record: dict, table_name: Callable[[str], str | None], delimiter: str
+    record: dict, table_name: Callable[[str], str | None], delimiter: str, run_id: str
 ) -> tuple[int, int]:
     client, total, rejected, written = storage.s3(), 0, 0, set()
     with tempfile.TemporaryDirectory() as tmp:
@@ -151,8 +180,8 @@ def to_bronze(
     with storage.warehouse() as conn:
         conn.execute(
             """UPDATE ops.ingestion_file
-               SET bronze_at = now(), bronze_rows = %s, rejected_rows = %s
-               WHERE source = %s AND file_name = %s AND version = %s""",
-            (total, rejected, record["source"], record["file_name"], record["version"]),
+               SET bronze_at = now(), bronze_rows = %s, rejected_rows = %s, bronze_run_id = %s
+               WHERE source = %s AND file_name = %s AND version = %s AND bronze_at IS NULL""",
+            (total, rejected, run_id, record["source"], record["file_name"], record["version"]),
         )
     return total, rejected

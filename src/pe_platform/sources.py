@@ -3,6 +3,8 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
 
 import httpx
@@ -19,7 +21,21 @@ class RemoteFile:
     period: str
     version: str
     url: str
+    marker_type: str
+    marker: str
+    modified_at: datetime | None
     size: int | None = None
+
+
+def _modified_at(value: str | None, *, http_date: bool = False) -> datetime | None:
+    if not value:
+        return None
+    try:
+        stamp = parsedate_to_datetime(value) if http_date else datetime.fromisoformat(value)
+    except (ValueError, OverflowError):
+        return None
+    # A timezone-free catalogue time cannot establish an absolute instant.
+    return stamp if stamp.utcoffset() is not None else None
 
 
 def sec_headers() -> dict[str, str]:
@@ -53,6 +69,9 @@ def parse_adv_catalogue(catalogue: dict, start_year: int) -> list[RemoteFile]:
                     period=f"{match[1]}-{match[2]}",
                     version=f"{stamp}-{item['size']}",
                     url=f"{ADV_BASE}/advFilingData/{year}/{item['fileName']}",
+                    marker_type="uploaded_on",
+                    marker=item["uploadedOn"],
+                    modified_at=_modified_at(item["uploadedOn"]),
                     size=item["size"],
                 )
             )
@@ -79,6 +98,22 @@ def parse_form_d_links(html: str, start_year: int) -> list[tuple[str, str, str]]
     return sorted(links.values(), key=lambda link: link[1])
 
 
+def form_d_file(name: str, period: str, url: str, headers: httpx.Headers) -> RemoteFile:
+    etag = headers.get("etag")
+    modified = headers.get("last-modified")
+    marker = etag or modified
+    if not marker:
+        raise ValueError(f"No revision marker (ETag/Last-Modified) for {url}")
+    version = re.sub(r"[^0-9A-Za-z]+", "-", marker).strip("-")
+    if not version:
+        raise ValueError(f"Empty normalized revision for {url}")
+    return RemoteFile(
+        source="form_d", name=name, period=period, version=version, url=url,
+        marker_type="etag" if etag else "last_modified", marker=marker,
+        modified_at=_modified_at(modified, http_date=True),
+    )
+
+
 def discover_form_d(start_year: int) -> list[RemoteFile]:
     found = []
     with httpx.Client(headers=sec_headers(), timeout=60, follow_redirects=True) as client:
@@ -88,9 +123,5 @@ def discover_form_d(start_year: int) -> list[RemoteFile]:
             time.sleep(SEC_DELAY_SECONDS)
             head = client.head(url)
             head.raise_for_status()
-            marker = head.headers.get("etag") or head.headers.get("last-modified")
-            if not marker:
-                raise ValueError(f"No revision marker (ETag/Last-Modified) for {url}")
-            version = re.sub(r"[^0-9A-Za-z]+", "-", marker).strip("-")
-            found.append(RemoteFile("form_d", name, period, version, url))
+            found.append(form_d_file(name, period, url, head.headers))
     return found

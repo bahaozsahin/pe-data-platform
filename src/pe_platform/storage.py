@@ -38,12 +38,16 @@ def warehouse():
     )
 
 
-def known_versions(source: str) -> set[tuple[str, str]]:
+def known_versions(source: str) -> dict[tuple[str, str], tuple[str | None, str | None]]:
     with warehouse() as conn:
         rows = conn.execute(
-            "SELECT file_name, version FROM ops.ingestion_file WHERE source = %s", (source,)
+            """SELECT file_name, version, source_marker_type, source_marker
+               FROM ops.ingestion_file WHERE source = %s""", (source,)
         ).fetchall()
-    return {(r["file_name"], r["version"]) for r in rows}
+    return {
+        (r["file_name"], r["version"]): (r["source_marker_type"], r["source_marker"])
+        for r in rows
+    }
 
 
 def pending_bronze(source: str) -> list[dict]:

@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+
+import httpx
 import pytest
 
 from pe_platform import ingest, sources
@@ -11,7 +14,15 @@ def _catalogue(uploaded="2026-05-04 16:32:10"):
 def test_adv_catalogue():
     (file,) = sources.parse_adv_catalogue(_catalogue(), 2025)
     assert file.period == "2025-11"
+    assert file.version == "20260504163210-10"
+    assert (file.marker_type, file.marker) == ("uploaded_on", "2026-05-04 16:32:10")
+    assert file.modified_at is None
     assert file.url.endswith("/advFilingData/2025/ADV_Filing_Data_20251101_20251130.zip")
+
+
+def test_adv_with_explicit_offset():
+    (file,) = sources.parse_adv_catalogue(_catalogue("2026-05-04T16:32:10-04:00"), 2025)
+    assert file.modified_at == datetime(2026, 5, 4, 20, 32, 10, tzinfo=UTC)
 
 
 def test_republished_file_is_a_new_version():
@@ -30,6 +41,39 @@ def test_form_d_links():
     assert sources.parse_form_d_links(html, 2025) == [
         ("2025q4_d.zip", "2025-Q4", "https://www.sec.gov/files/x/2025q4_d.zip")
     ]
+
+
+def _form_d(**headers):
+    return sources.form_d_file(
+        "2025q4_d.zip", "2025-Q4", "https://www.sec.gov/", httpx.Headers(headers)
+    )
+
+
+def test_form_d_preserves_etag_and_independent_modification_time():
+    modified = "Wed, 01 Apr 2026 08:15:00 GMT"
+    etag = 'W/"abc-123"'
+    file = _form_d(etag=etag, **{"last-modified": modified})
+    assert (file.marker_type, file.marker, file.version) == ("etag", etag, "W-abc-123")
+    assert file.modified_at == datetime(2026, 4, 1, 8, 15, tzinfo=UTC)
+    fallback = _form_d(**{"last-modified": modified})
+    assert (fallback.marker_type, fallback.marker) == ("last_modified", modified)
+    assert fallback.version == "Wed-01-Apr-2026-08-15-00-GMT"
+    assert _form_d(etag=etag).modified_at is None
+    assert _form_d(etag=etag, **{"last-modified": "invalid"}).modified_at is None
+    with pytest.raises(ValueError, match="No revision marker"):
+        _form_d()
+
+
+def test_conflicting_markers_fail_before_download():
+    a, b = _form_d(etag='"a:b"'), _form_d(etag='"a-b"')
+    assert a.version == b.version
+    key = (a.name, a.version)
+    assert ingest.pending_downloads([a, a], {}) == [a]
+    assert ingest.pending_downloads([a], {key: (None, None)}) == []  # legacy archive
+    with pytest.raises(ValueError, match="collision"):
+        ingest.pending_downloads([a, b], {})
+    with pytest.raises(ValueError, match="collision"):
+        ingest.pending_downloads([b], {key: (a.marker_type, a.marker)})
 
 
 def test_sec_contact_required(monkeypatch):
