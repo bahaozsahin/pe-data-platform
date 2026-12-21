@@ -24,7 +24,7 @@ flowchart LR
     end
     subgraph lake["SeaweedFS · bucket lake"]
         raw["raw/<br>immutable zips, every revision"]
-        bronze["bronze/<br>Parquet, text, newest revision"]
+        bronze["bronze/<br>Parquet, text, every published revision"]
         rejects["rejects/<br>malformed rows"]
     end
     subgraph pg["Postgres · database warehouse"]
@@ -53,10 +53,11 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | Layer | Where | Written by | Contract |
 |---|---|---|---|
 | raw | `raw/{source}/period={p}/version={v}/{file}` | `raw_form_*` assets | Byte-exact upstream zip. Never overwritten or deleted. One object per revision. |
-| bronze (lake) | `bronze/{source}/{table}/period={p}/data.parquet` | `bronze_form_*` assets | One file per table and period, from the newest revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
-| rejects | `rejects/{source}/{table}/period={p}/rejects.json` | `bronze_form_*` assets | Rows whose field count does not match the header. Deleted when a reload has none. |
+| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | `bronze_form_*` assets | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
+| rejects | `rejects/` [revision paths](#revision-specific-publication) | `bronze_form_*` assets | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
 | ops | `ops.ingestion_file` | raw and lake bronze assets | One row per (source, file, version). Stage timestamps and run IDs are recorded after the data is written. |
-| ops | `ops.bronze_table` | lake bronze assets *planned* | One manifest entry per archive revision and logical table. The schema and checksum code are in place. Publication is pending. |
+| ops | `ops.bronze_table` | lake bronze assets | One manifest entry per published archive revision and logical table. |
+| ops | `ops.current_bronze_revision` | view | Most recently downloaded published archive per source and period, independent of warehouse load order. |
 | ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
 | ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
@@ -122,10 +123,10 @@ rejected counts, object keys, checksums, recording time and Dagster run ID. A re
 entry identifies the backfill run separately from the original conversion. The warehouse
 role has the same append-only grants here as on load history.
 
-### Revision-specific publication (planned)
+### Revision-specific publication
 
-The current writer still uses the period paths in the layer table. The
-[manifest builder](../src/pe_platform/manifest.py) prepares these keys for PR 3B.
+The [publisher](../src/pe_platform/bronze.py) uses keys from the
+[manifest builder](../src/pe_platform/manifest.py).
 
 ```text
 bronze/{source}/{table}/period={p}/version={v}/file={archive}/data.parquet
@@ -136,7 +137,26 @@ Percent-encode the table, version and archive filename as individual path compon
 Retain all revisions. Two archives with the same period and version can have different
 filenames. Publish a revision by committing its complete manifest and lake completion
 state together after all writes succeed. The loader will read only committed inventories.
-Unpublished objects and older period-only keys cannot establish a revision's contents.
+The [publication migration](../db/migrations/20261221142003_bronze_publication.sql)
+distinguishes three states in `ops.ingestion_file`.
+
+| Bronze completion | Table count | Action |
+|---|---|---|
+| NULL | NULL | Process every pending revision, including intermediate deliveries. |
+| Set | NULL | Preserve legacy period-only objects and original timestamps for the separate backfill. |
+| Set | Positive | Skip publication. Check manifest totals against recorded table, accepted and rejected counts. |
+
+A dedicated session takes a `bronze:{source}:{period}` advisory lock and rechecks the
+archive. With no transaction open during object I/O it verifies ZIP size and SHA-256,
+checks member names and uploads one table at a time. A short transaction inserts the
+whole inventory and updates the archive. Closing the session releases the lock.
+
+Readers join the current view to the manifest on source, file name and version in
+one query. They can finish reading the returned immutable keys even after a replacement
+commits. A failed run may leave unpublished objects. A retry can regenerate these
+without changing any committed revision. Never infer publication from a bucket listing.
+When downloads tie, filename and version break the tie deterministically. This ordering
+describes observation by the platform. The SEC's publication chronology may differ.
 
 ### Checksum format v1
 
@@ -211,7 +231,7 @@ Grains and keys are confirmed against real data when each staging model is built
 |---|---|---|
 | SeaweedFS for object storage | Apache 2.0, maintained, one light container. MinIO's free edition is in maintenance mode. | It blocks a needed S3 feature. |
 | Plain Parquet | One writer and one loader. Committed manifests will define which objects are readable together. | A query engine reads the lake directly. |
-| Retain every Parquet and reject revision once publication switches | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
+| Retain every published Parquet and reject revision | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
 | dbmate for warehouse DDL | Versioned SQL gives fresh and existing volumes the same upgrade path. The migration ledger links applied versions to reviewed files in Git. | Schema changes require coordination across multiple deployments. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
@@ -223,7 +243,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Table inventories and revision comparisons, then the Postgres bronze loader and reconciliation.
+1. Backfill legacy inventories and compare revisions, then build the Postgres bronze loader and reconciliation.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.

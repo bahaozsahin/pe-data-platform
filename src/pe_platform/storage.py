@@ -51,12 +51,49 @@ def known_versions(source: str) -> dict[tuple[str, str], tuple[str | None, str |
 
 
 def pending_bronze(source: str) -> list[dict]:
-    """Newest downloaded revision per file, when it is not in bronze yet."""
+    """Process every unconverted archive. Leave legacy conversions for backfill."""
     with warehouse() as conn:
+        inconsistent = conn.execute(
+            """SELECT f.file_name, f.version FROM ops.ingestion_file f
+               LEFT JOIN ops.bronze_table t USING (source, file_name, version)
+               WHERE f.source = %s GROUP BY f.source, f.file_name, f.version
+               HAVING count(t.table_name) <> coalesce(f.bronze_table_count, 0)
+                 OR sum(t.row_count) <> f.bronze_rows
+                 OR sum(t.rejected_rows) <> f.rejected_rows LIMIT 1""",
+            (source,),
+        ).fetchone()
+        if inconsistent:
+            raise ValueError(f"Inconsistent bronze inventory for {source}: {inconsistent}")
         return conn.execute(
-            """SELECT * FROM (
-                 SELECT DISTINCT ON (file_name) * FROM ops.ingestion_file
-                 WHERE source = %s ORDER BY file_name, downloaded_at DESC
-               ) latest WHERE bronze_at IS NULL ORDER BY period""",
+            """SELECT * FROM ops.ingestion_file WHERE source = %s AND bronze_at IS NULL
+               ORDER BY period, downloaded_at, file_name, version""",
             (source,),
         ).fetchall()
+
+
+def publish_bronze(conn, record, entries, run_id):
+    """The caller holds the period lock. Commit all entries and completion together."""
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO ops.bronze_table
+                   (source, file_name, version, table_name, member_name, parquet_key, rejects_key,
+                    row_count, rejected_rows, column_names, content_sha256, rejects_sha256,
+                    checksum_version, manifest_origin, run_id)
+                   VALUES (%(source)s, %(file_name)s, %(version)s, %(table_name)s, %(member_name)s,
+                           %(parquet_key)s, %(rejects_key)s, %(row_count)s, %(rejected_rows)s,
+                           %(column_names)s, %(content_sha256)s, %(rejects_sha256)s,
+                           %(checksum_version)s, %(manifest_origin)s, %(run_id)s)""",
+                entries,
+            )
+        result = conn.execute(
+            """UPDATE ops.ingestion_file
+               SET bronze_at = clock_timestamp(), bronze_run_id = %s, bronze_table_count = %s,
+                   bronze_rows = %s, rejected_rows = %s
+               WHERE source = %s AND file_name = %s AND version = %s AND bronze_at IS NULL""",
+            (run_id, len(entries), sum(e["row_count"] for e in entries),
+             sum(e["rejected_rows"] for e in entries), record["source"], record["file_name"],
+             record["version"]),
+        )
+        if result.rowcount != 1:
+            raise RuntimeError("Archive state changed during bronze publication")

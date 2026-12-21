@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** The manifest schema and checksums are ready. Next, publish
-revision-specific objects and reconstruct historical inventories from archived ZIPs.
+**Phase 1 in progress.** New deliveries publish revision-specific objects. Next,
+reconstruct historical inventories from archived ZIPs.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -38,10 +38,11 @@ when splitting a phase into PRs.
 - [x] **3A** Define [manifest entries and checksum format v1](architecture.md#table-manifests)
   in `ops.bronze_table` and Python. Test accepted and rejected data independently,
   including duplicate rows, ordering, schema changes, NULLs and blanks.
-- [ ] **3B** Write Parquet and rejects under revision-specific keys, retaining every
-  revision. Commit the complete inventory and bronze completion together. Test interrupted
-  writes, overlapping runs and retries without disturbing the previous delivery.
-- [ ] **3B** Reconstruct missing inventories from verified raw ZIPs without SEC downloads.
+- [x] **3B.1** [Publish every pending revision](architecture.md#revision-specific-publication)
+  with its own Parquet and reject keys. Commit the inventory and completion together.
+  Verify retries, overlapping runs and reader access to the previous revision during replacement.
+- [ ] **3B.2** Add a separate Dagster backfill job for legacy conversions with a NULL
+  `bronze_table_count`. Reconstruct inventories from verified raw ZIPs without SEC downloads.
   Reconcile original counts, preserve historical timestamps and record the reconstruction
   run separately. Verify that a second backfill does no work.
 - [ ] **3C** Expose `ops.revision_history` with previous and current revision identities, timestamps,
