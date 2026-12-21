@@ -51,16 +51,44 @@ when splitting a phase into PRs.
 - [ ] **3C** Test equal-count corrections, reject-only changes, removal and reintroduction,
   unchanged reissues and incompatible checksum versions. Trace both sides to archived inputs.
 
-#### Warehouse loading
+#### PR 4 — Checksum-driven warehouse loading
 
-- [ ] Add a shared loader and the `pg_bronze_form_adv` and `pg_bronze_form_d` Dagster assets.
-  Preserve text, original headers, source file, version and period. Support new columns.
-- [ ] Replace a period with transactional delete and `COPY`. Handle tables missing from a
-  replacement archive so rows from an older revision cannot survive unnoticed.
-- [ ] Compare each table with its Parquet row count and the period total with
-  `ops.ingestion_file.bronze_rows` for the selected revision. Append the successful
-  `ops.warehouse_load` record last in the replacement transaction. Verify the current
-  revision against actual warehouse rows after an initial load, a correction and a replay.
+- [ ] Compare the incoming [manifest](architecture.md#table-manifests) with the revision
+  **actually loaded** for the same source and period. Test a warehouse that skipped an
+  intermediate lake revision. Stop on incomplete inventories before deleting any rows.
+- [ ] Load new tables and replace only changed table-periods with `DELETE` and `COPY`.
+  Clear the affected period for removed or newly empty tables. Preserve other periods,
+  original headers and text values. Support new columns.
+- [ ] Reuse rows only when checksum versions, accepted-content hashes, compatible schemas
+  and row counts agree. Reload when checksum versions differ. A reject-only correction
+  should update the audit history with zero accepted rows rewritten.
+- [ ] Record each table's action and distinguish the archive that supplied its physical
+  rows from the revision that most recently confirmed them. Keep `_source_file` and
+  `_source_version` intact on reused rows. Track rows verified separately from rows written.
+- [ ] Reconcile all tables, including reused ones, against their manifests and the period
+  total against `ops.ingestion_file.bronze_rows`. Record success in `ops.warehouse_load`
+  after reconciliation in the same transaction as the period changes. Verify the current
+  revision after a correction and a replay. Distinguish an identical reissue from a no-op rerun.
+
+#### PR 4 — Performance and availability checks
+
+- [ ] Compare selective loading with full-period replacement from the same starting
+  snapshot. Exercise an initial load, unchanged rerun, one-table correction, large
+  correction and schema change. Record dataset size, hardware, commit and repeated timings.
+- [ ] Measure end-to-end duration, transaction time, rows deleted and copied, tables
+  skipped, PostgreSQL write-ahead log (WAL) bytes and peak memory in an isolated stack.
+- [ ] Poll from a separate connection through commit and forced rollback. Record reader
+  latency, lock waits, timeouts and errors. Verify each snapshot shows a complete old or
+  new period and that rollback preserves the previous revision. Report schema changes
+  separately because they can block readers.
+- [ ] Require identical analytical results to full replacement, zero bronze writes on
+  unchanged reruns and zero rewrites of unaffected table-periods. Report measured savings
+  and regressions before setting performance thresholds.
+
+#### PR 5 — Dagster integration
+
+- [ ] Connect the shared loader to `pg_bronze_form_adv` and `pg_bronze_form_d`. Expose
+  verified and rewritten rows, skipped tables and duration in materialization metadata.
 
 **Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
 replacement leaves the previous data intact. Demonstrate recovery, schema evolution and
