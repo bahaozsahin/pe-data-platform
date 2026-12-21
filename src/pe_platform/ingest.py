@@ -2,16 +2,13 @@
 import csv
 import hashlib
 import io
-import json
 import re
 import tempfile
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 import pyarrow as pa
-import pyarrow.parquet as pq
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from pe_platform import storage
@@ -135,53 +132,3 @@ def parse_table(data: bytes, delimiter: str) -> tuple[pa.Table, list[list[str]]]
 def too_many_rejects(rejected: int, accepted: int) -> bool:
     rate = rejected / max(rejected + accepted, 1)
     return rate >= 0.5 or (rejected > REJECT_FLOOR and rate > MAX_REJECT_RATE)
-
-
-def to_bronze(
-    record: dict, table_name: Callable[[str], str | None], delimiter: str, run_id: str
-) -> tuple[int, int]:
-    client, total, rejected, written = storage.s3(), 0, 0, set()
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "archive.zip"
-        client.download_file(storage.bucket(), record["raw_key"], str(path))
-        with zipfile.ZipFile(path) as archive:
-            for member in archive.namelist():
-                name = table_name(member)
-                if name is None:
-                    continue
-                if name in written:
-                    raise ValueError(f"{record['file_name']}: two members map to {name}")
-                table, rejects = parse_table(archive.read(member), delimiter)
-                if too_many_rejects(len(rejects), table.num_rows):
-                    raise ValueError(
-                        f"{member}: {len(rejects)} malformed of {table.num_rows + len(rejects)} rows"
-                    )
-                for col, value in (
-                    ("_source_file", record["file_name"]),
-                    ("_source_version", record["version"]),
-                ):
-                    table = table.append_column(col, pa.array([value] * table.num_rows, pa.string()))
-                part = f"{record['source']}/{name}/period={record['period']}"
-                out = Path(tmp) / "part.parquet"
-                pq.write_table(table, out, compression="zstd")
-                client.upload_file(str(out), storage.bucket(), f"bronze/{part}/data.parquet")
-                reject_key = f"rejects/{part}/rejects.json"
-                if rejects:
-                    client.put_object(
-                        Bucket=storage.bucket(), Key=reject_key, Body=json.dumps(rejects).encode()
-                    )
-                else:
-                    client.delete_object(Bucket=storage.bucket(), Key=reject_key)
-                written.add(name)
-                total += table.num_rows
-                rejected += len(rejects)
-    if not written:
-        raise ValueError(f"{record['file_name']}: no tables found in the archive")
-    with storage.warehouse() as conn:
-        conn.execute(
-            """UPDATE ops.ingestion_file
-               SET bronze_at = now(), bronze_rows = %s, rejected_rows = %s, bronze_run_id = %s
-               WHERE source = %s AND file_name = %s AND version = %s AND bronze_at IS NULL""",
-            (total, rejected, run_id, record["source"], record["file_name"], record["version"]),
-        )
-    return total, rejected
