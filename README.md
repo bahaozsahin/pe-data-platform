@@ -90,6 +90,9 @@ Full reference: [docs/architecture.md](docs/architecture.md).
 - **[Revision history](docs/architecture.md#revision-history)** tracks each archive by source,
   filename and version. New downloads preserve the original SEC marker and Dagster run IDs
   in `ops.ingestion_file`. Warehouse load history stays empty until the Postgres loader ships.
+- **[Table manifests](docs/architecture.md#table-manifests)** define separate checksums for
+  accepted and quarantined rows. The current writer still uses one Parquet path per table
+  and period. Publishing and retaining all revisions is the next roadmap step.
 - **Idempotent:** state is written after the data, so interrupted runs can simply be rerun.
 - **Bronze is all text:** typing belongs in the dbt staging layer.
 - **Postgres holds everything after bronze:** the lake is the archive; dbt (dbt-postgres) builds

@@ -56,6 +56,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | bronze (lake) | `bronze/{source}/{table}/period={p}/data.parquet` | `bronze_form_*` assets | One file per table and period, from the newest revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
 | rejects | `rejects/{source}/{table}/period={p}/rejects.json` | `bronze_form_*` assets | Rows whose field count does not match the header. Deleted when a reload has none. |
 | ops | `ops.ingestion_file` | raw and lake bronze assets | One row per (source, file, version). Stage timestamps and run IDs are recorded after the data is written. |
+| ops | `ops.bronze_table` | lake bronze assets *planned* | One manifest entry per archive revision and logical table. The schema and checksum code are in place. Publication is pending. |
 | ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
 | ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
@@ -112,6 +113,56 @@ The warehouse role has no ordinary update, delete or truncate privileges on the 
 history. As table owner it can change privileges. The history is an operational audit
 trail, with no protection against deliberate changes by an administrator.
 
+## Table manifests
+
+The [manifest migration](../db/migrations/20261221093219_bronze_table_manifest.sql) keys
+each entry by `(source, file_name, version, table_name)`. The first three fields reference
+the archived ZIP. The entry retains its member name, ordered source headers, accepted and
+rejected counts, object keys, checksums, recording time and Dagster run ID. A reconstructed
+entry identifies the backfill run separately from the original conversion. The warehouse
+role has the same append-only grants here as on load history.
+
+### Revision-specific publication (planned)
+
+The current writer still uses the period paths in the layer table. The
+[manifest builder](../src/pe_platform/manifest.py) prepares these keys for PR 3B.
+
+```text
+bronze/{source}/{table}/period={p}/version={v}/file={archive}/data.parquet
+rejects/{source}/{table}/period={p}/version={v}/file={archive}/rejects.json
+```
+
+Percent-encode the table, version and archive filename as individual path components.
+Retain all revisions. Two archives with the same period and version can have different
+filenames. Publish a revision by committing its complete manifest and lake completion
+state together after all writes succeed. The loader will read only committed inventories.
+Unpublished objects and older period-only keys cannot establish a revision's contents.
+
+### Checksum format v1
+
+The archive SHA-256 covers ZIP bytes. The following checksums cover parsed text.
+
+1. For accepted rows, exclude `_source_file`, `_source_version` and `_period`. Reject
+   source headers that collide with these reserved names. Sort the remaining names by
+   Unicode code point and reorder values with them. Keep the original header order in
+   `column_names` for separate schema comparisons.
+2. Encode each field as an eight-byte signed big-endian UTF-8 byte length followed by
+   its exact bytes. NULL has length −1 and no payload. Empty text has length zero.
+   Preserve whitespace, leading zeros and Unicode representation.
+3. Hash each encoded row with SHA-256. Sort the binary digests lexicographically,
+   retaining duplicates. Row order, Arrow chunk boundaries and Parquet compression
+   have no effect. Only the current table's row digests need to be sorted.
+4. Hash the concatenation of ASCII `bronze-v1:content`, a zero byte, column count,
+   encoded sorted names, row count and sorted binary digests. Counts are unsigned
+   eight-byte big-endian integers. Store the lowercase hexadecimal SHA-256. Header-only
+   tables still include their schema.
+5. Hash rejects separately using `bronze-v1:rejects`, zero columns and no header.
+   Preserve field order within each malformed row. With zero rejects both the reject
+   key and digest are NULL.
+
+Changing these rules requires a new `checksum_version`. Compare only compatible versions.
+An incompatible or missing checksum cannot establish that source data changed.
+
 ## Orchestration
 
 | Asset group | Assets (in order) | Job | Schedule |
@@ -159,7 +210,8 @@ Grains and keys are confirmed against real data when each staging model is built
 | Decision | Why | Revisit when |
 |---|---|---|
 | SeaweedFS for object storage | Apache 2.0, maintained, one light container. MinIO's free edition is in maintenance mode. | It blocks a needed S3 feature. |
-| Plain Parquet, not Iceberg | One writer, one reader. `raw/` + `ops` already give history; safe reruns give atomicity. | A query engine reads the lake directly. |
+| Plain Parquet | One writer and one loader. Committed manifests will define which objects are readable together. | A query engine reads the lake directly. |
+| Retain every Parquet and reject revision once publication switches | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
 | dbmate for warehouse DDL | Versioned SQL gives fresh and existing volumes the same upgrade path. The migration ledger links applied versions to reviewed files in Git. | Schema changes require coordination across multiple deployments. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |

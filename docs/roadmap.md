@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** Next, record each revision's table inventory and compare
-successive deliveries before loading Form ADV into Postgres.
+**Phase 1 in progress.** The manifest schema and checksums are ready. Next, publish
+revision-specific objects and reconstruct historical inventories from archived ZIPs.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -32,16 +32,23 @@ when splitting a phase into PRs.
 - [x] Define [load history](architecture.md#revision-history) in `ops.warehouse_load` and
   expose the latest committed load per period in `ops.current_warehouse_revision`.
   Verify replays, pending corrections and rolled-back replacements with SQL fixtures.
-- [ ] Record every completed revision's table inventory in `ops.bronze_table`, including
-  Parquet key, accepted and rejected counts and a deterministic content checksum.
-  Define how checksums handle row order, duplicate rows, schema changes, nulls and blanks.
-- [ ] Reconstruct missing inventories from archived ZIPs. Check current Parquet lineage
-  before reuse. Coordinate lake writes and warehouse reads for each source period.
-- [ ] Expose `ops.revision_history` with previous and current revision identities, timestamps,
+
+#### Table manifests and comparisons
+
+- [x] **3A** Define [manifest entries and checksum format v1](architecture.md#table-manifests)
+  in `ops.bronze_table` and Python. Test accepted and rejected data independently,
+  including duplicate rows, ordering, schema changes, NULLs and blanks.
+- [ ] **3B** Write Parquet and rejects under revision-specific keys, retaining every
+  revision. Commit the complete inventory and bronze completion together. Test interrupted
+  writes, overlapping runs and retries without disturbing the previous delivery.
+- [ ] **3B** Reconstruct missing inventories from verified raw ZIPs without SEC downloads.
+  Reconcile original counts, preserve historical timestamps and record the reconstruction
+  run separately. Verify that a second backfill does no work.
+- [ ] **3C** Expose `ops.revision_history` with previous and current revision identities, timestamps,
   raw keys, row deltas and tables added, removed, changed or unchanged. Distinguish the
   revision currently in Postgres from a newer archive still awaiting a successful load.
-- [ ] Test a correction with unchanged row counts, a removed table, an unchanged reissue
-  and a failed replacement. Trace both sides of each comparison to archived inputs.
+- [ ] **3C** Test equal-count corrections, reject-only changes, removal and reintroduction,
+  unchanged reissues and incompatible checksum versions. Trace both sides to archived inputs.
 
 #### Warehouse loading
 
