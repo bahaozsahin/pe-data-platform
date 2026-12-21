@@ -20,6 +20,7 @@ BEGIN
        OR has_schema_privilege('bi_reader', 'staging', 'USAGE')
        OR NOT has_schema_privilege('warehouse', 'bronze', 'CREATE')
        OR NOT has_schema_privilege('warehouse', 'staging', 'CREATE')
+       OR has_table_privilege('warehouse', 'ops.bronze_table', 'UPDATE,DELETE,TRUNCATE')
        OR has_table_privilege('warehouse', 'ops.warehouse_load', 'UPDATE,DELETE,TRUNCATE') THEN
         RAISE EXCEPTION 'Unexpected warehouse or BI permissions';
     END IF;
@@ -93,5 +94,50 @@ BEGIN
         EXCEPTION WHEN check_violation THEN NULL;
         END;
     END LOOP;
+END $$;
+
+-- A table may recur across revisions, with separate objects and reject histories.
+INSERT INTO ops.bronze_table (
+    source, file_name, version, table_name, member_name, parquet_key, rejects_key,
+    row_count, rejected_rows, column_names, content_sha256, rejects_sha256,
+    checksum_version, manifest_origin, run_id
+) VALUES
+    ('fixture','jan','A','fund','fund.csv','bronze/a/data.parquet',NULL,
+     0,0,ARRAY['id'],repeat('a',64),NULL,1,'reconstructed','backfill'),
+    ('fixture','jan','B','fund','fund.csv','bronze/b/data.parquet','rejects/b/rejects.json',
+     9,1,ARRAY['id','name'],repeat('b',64),repeat('c',64),1,'live','run2');
+
+DO $$
+DECLARE
+    entry ops.bronze_table;
+    bad jsonb;
+BEGIN
+    SELECT * INTO STRICT entry FROM ops.bronze_table
+        WHERE source = 'fixture' AND version = 'A';
+    FOR bad IN SELECT value FROM jsonb_array_elements('[
+        {"row_count": -1}, {"rejected_rows": 1}, {"rejects_key": "rejects/c/rejects.json"},
+        {"content_sha256": "invalid"}, {"checksum_version": 0}, {"column_names": []},
+        {"manifest_origin": "unknown"}, {"run_id": ""}
+    ]')
+    LOOP
+        BEGIN
+            INSERT INTO ops.bronze_table SELECT * FROM jsonb_populate_record(
+                entry, bad || '{"version":"C","parquet_key":"bronze/c/data.parquet"}'::jsonb);
+            RAISE EXCEPTION 'Invalid manifest accepted: %', bad;
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
+    BEGIN
+        INSERT INTO ops.bronze_table SELECT * FROM jsonb_populate_record(
+            entry, '{"version":"missing","parquet_key":"bronze/d/data.parquet"}');
+        RAISE EXCEPTION 'Orphaned manifest accepted';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO ops.bronze_table SELECT * FROM jsonb_populate_record(
+            entry, '{"version":"C"}');
+        RAISE EXCEPTION 'Shared object key accepted';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
 END $$;
 ROLLBACK;
