@@ -8,14 +8,22 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from botocore.exceptions import ClientError
 from psycopg.rows import dict_row
 
 from pe_platform import bronze, ingest, storage
+from pe_platform.assets import maintenance
 
 
 class Lake(dict):
+    def get_object(self, *, Bucket, Key):
+        if Key not in self:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        return {"Body": io.BytesIO(self[Key])}
+
     def download_file(self, bucket, key, path):
         Path(path).write_bytes(self[key])
 
@@ -54,8 +62,11 @@ def test_bad_archive_and_reject_gate_publish_nothing(lake):
     assert list(lake) == ["raw"]
 
 
-@pytest.mark.skipif(not os.getenv("PUBLICATION_TEST_HOST"), reason="needs publication_test")
-def test_replacement_visibility_and_recovery(lake, monkeypatch):
+@pytest.fixture
+def connect(monkeypatch):
+    if not os.getenv("PUBLICATION_TEST_HOST"):
+        pytest.skip("needs publication_test")
+
     def connect():
         return psycopg.connect(
             dbname="publication_test",
@@ -66,6 +77,10 @@ def test_replacement_visibility_and_recovery(lake, monkeypatch):
         )
 
     monkeypatch.setattr(storage, "warehouse", connect)
+    return connect
+
+
+def test_replacement_visibility_and_recovery(lake, monkeypatch, connect):
     source = uuid4().hex
     with connect() as conn:
         for version in ("A", "B", "C"):
@@ -129,3 +144,99 @@ def test_replacement_visibility_and_recovery(lake, monkeypatch):
         if key.startswith("bronze/"):
             table = pq.ParquetFile(io.BytesIO(lake[key])).read()
             assert table.column_names[-2:] == ["_source_file", "_source_version"]
+
+
+@pytest.fixture
+def legacy_source(lake, monkeypatch, connect):
+    source = uuid4().hex
+    monkeypatch.setattr(maintenance, "BRONZE_FORMATS", {source: (ingest.form_d_table_name, "\t")})
+    with connect() as conn:
+        for version, period in [("A", "Q1"), ("B", "Q1"), ("C", "Q2")]:
+            raw = lake[version] = archive(f"id\tname\n1\t{version}\n2\tB\n3\n")
+            conn.execute(
+                """INSERT INTO ops.ingestion_file
+                   (source,file_name,version,period,raw_key,size_bytes,sha256,downloaded_at,
+                    bronze_at,bronze_rows,rejected_rows)
+                   VALUES (%s,'test.zip',%s,%s,%s,%s,%s,clock_timestamp(),now(),2,1)""",
+                (source, version, period, version, len(raw), hashlib.sha256(raw).hexdigest()),
+            )
+    return source
+
+
+def backfill(**config):
+    return maintenance.job.execute_in_process(
+        run_config={"ops": {"backfill_manifests": {"config": config}}}, raise_on_error=False
+    )
+
+
+def test_backfill_preview_and_busy_period(legacy_source, lake, monkeypatch, connect):
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "s3", lambda: pytest.fail("dry run accessed S3"))
+        assert backfill().success
+    with connect() as writer:
+        writer.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"bronze:{legacy_source}:Q1",)
+        )
+        assert not backfill(period="Q1", dry_run=False).success
+        assert len(lake) == 3
+
+
+@pytest.mark.parametrize("accepted,rejected,tables", [(3, 1, None), (2, 0, None), (2, 1, 2)])
+def test_backfill_inconsistent_history(legacy_source, accepted, rejected, tables, connect):
+    with connect() as conn:
+        conn.execute(
+            """UPDATE ops.ingestion_file SET bronze_rows=%s, rejected_rows=%s,
+               bronze_table_count=%s WHERE source=%s""",
+            (accepted, rejected, tables, legacy_source),
+        )
+    if tables is not None:
+        with pytest.raises(ValueError, match="Inconsistent bronze inventory"):
+            storage.pending_bronze(legacy_source, backfill=True)
+    else:
+        record = storage.pending_bronze(legacy_source, backfill=True)[0]
+        with pytest.raises(ValueError, match="Historical counts"):
+            bronze.publish(record, ingest.form_d_table_name, "\t", "retry", backfill=True)
+        assert len(storage.pending_bronze(legacy_source, backfill=True)) == 3
+
+
+def test_backfill_recovery_and_provenance(legacy_source, lake, monkeypatch, connect):
+    source = legacy_source
+    candidates = storage.pending_bronze(source, backfill=True)
+    assert [r["version"] for r in candidates] == ["B", "A", "C"]
+    assert not storage.pending_bronze(source)
+
+    def legacy(name):
+        buf = io.BytesIO()
+        pq.write_table(pa.table({
+            "id": ["1", "2"], "name": [name, "B"],
+            "_source_file": ["test.zip"] * 2, "_source_version": ["B"] * 2,
+        }), buf)
+        return buf.getvalue()
+
+    # The newer revision conflicts with the old Parquet despite matching row counts.
+    key = f"bronze/{source}/fund/period=Q1/data.parquet"
+    lake[key] = legacy("changed")
+    assert not backfill(dry_run=False).success
+    b, a = storage.pending_bronze(source, backfill=True)
+    assert [b, a] == candidates[:2]  # Q2 committed independently.
+    assert not any("version=A" in k for k in lake)
+    lake[key] = original = legacy("B")
+    result = backfill(period="Q1", dry_run=False)
+    assert result.success and lake[key] == original
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM ops.ingestion_file WHERE source=%s AND period='Q1' ORDER BY version DESC",
+            (source,),
+        ).fetchall()
+        assert rows == [dict(r, bronze_table_count=2) for r in (b, a)]
+        assert conn.execute(
+            "SELECT version FROM ops.current_bronze_revision WHERE source=%s AND period='Q1'",
+            (source,),
+        ).fetchone()["version"] == "B"
+        assert conn.execute(
+            """SELECT count(*) FROM ops.bronze_table WHERE source=%s
+               AND manifest_origin='reconstructed' AND run_id=%s""", (source, result.run_id),
+        ).fetchone()["count"] == 4
+    monkeypatch.setattr(storage, "s3", lambda: pytest.fail("rerun accessed S3"))
+    assert bronze.publish(b, ingest.form_d_table_name, "\t", "stale", backfill=True) is None
+    assert backfill(dry_run=False).success

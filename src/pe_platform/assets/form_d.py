@@ -3,7 +3,7 @@ import os
 
 import dagster as dg
 
-from pe_platform import ingest, sources
+from pe_platform import sources
 from pe_platform.assets import common
 
 
@@ -18,7 +18,7 @@ def raw_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
 @dg.asset(group_name="form_d", deps=[raw_form_d], kinds={"parquet"})
 def bronze_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     """One Parquet dataset per Form D table, partitioned by quarter, all columns as text."""
-    return common.load_bronze(context, "form_d", ingest.form_d_table_name, "\t")
+    return common.load_bronze(context, "form_d")
 
 
 assets = [raw_form_d, bronze_form_d]

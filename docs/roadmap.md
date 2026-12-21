@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** New deliveries publish revision-specific objects. Next,
-reconstruct historical inventories from archived ZIPs.
+**Phase 1 in progress.** Live publication and historical reconstruction now share
+the same manifest format. Next, compare revisions in `ops.revision_history`.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -41,10 +41,9 @@ when splitting a phase into PRs.
 - [x] **3B.1** [Publish every pending revision](architecture.md#revision-specific-publication)
   with its own Parquet and reject keys. Commit the inventory and completion together.
   Verify retries, overlapping runs and reader access to the previous revision during replacement.
-- [ ] **3B.2** Add a separate Dagster backfill job for legacy conversions with a NULL
-  `bronze_table_count`. Reconstruct inventories from verified raw ZIPs without SEC downloads.
-  Reconcile original counts, preserve historical timestamps and record the reconstruction
-  run separately. Verify that a second backfill does no work.
+- [x] **3B.2** [Reconstruct historical manifests](architecture.md#historical-manifest-backfill)
+  from verified local ZIPs. Preserve original counts, timestamps and run IDs. Record the
+  reconstruction separately. Verify recovery, reader visibility and a no-op rerun.
 - [ ] **3C** Expose `ops.revision_history` with previous and current revision identities, timestamps,
   raw keys, row deltas and tables added, removed, changed or unchanged. Distinguish the
   revision currently in Postgres from a newer archive still awaiting a successful load.
@@ -93,6 +92,15 @@ when splitting a phase into PRs.
 **Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
 replacement leaves the previous data intact. Demonstrate recovery, schema evolution and
 a revision comparison that identifies which tables changed and when the changes were observed.
+
+#### Verification so far
+
+**3B.2** — Replayed 11 monthly ADV archives (January–November 2026) in an isolated
+stack. All 1,111 manifest entries reconciled to 5,119,064 accepted rows and 55 rejects.
+Accepted content matched 1,097 legacy tables. The remaining 14 were empty and lacked
+row-level lineage. The two runs took 7 and 65 seconds and added 105.6 MB of revision
+objects while preserving every legacy object. All 213 reader checks during the second
+run saw complete inventories. Repeating the job left manifests and objects unchanged.
 
 ### Phase 2 — Validate Form D on real archives
 
