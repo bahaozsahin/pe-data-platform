@@ -147,6 +147,26 @@ CROSS JOIN LATERAL ops.compare_bronze_revisions(
 WHERE d.change_type <> 'unchanged';
 ```
 
+## Audit warehouse loads
+
+The [table audit](docs/architecture.md#table-load-audit-and-physical-provenance)
+distinguishes the archive that confirmed each table from the one that supplied its
+rows. These queries return no rows until the Postgres loader records a successful load.
+
+```sql
+SELECT source, period, table_name, action, action_reason, verified_rows,
+       rows_deleted, rows_copied, confirmed_file, confirmed_version,
+       physical_load_id, physical_file, physical_version
+FROM ops.current_warehouse_table
+ORDER BY source, period, table_name;
+
+-- Full history includes removals, which disappear from the current view.
+SELECT l.load_id, l.source, l.file_name, l.version, l.completed_at,
+       t.table_name, t.action, t.physical_load_id, t.duration_ms
+FROM ops.warehouse_load l JOIN ops.warehouse_load_table t USING (load_id)
+ORDER BY l.completed_at DESC, l.load_id DESC, t.table_name;
+```
+
 ## Design notes
 
 Full reference: [docs/architecture.md](docs/architecture.md).

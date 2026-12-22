@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** Revision history now shows table-level changes and gaps.
-Next, use those comparison rules to load changed table-periods into Postgres.
+**Phase 1 in progress.** The table audit can trace physical rows across reissues.
+Next, build the load planner and additive schema management in PR 4B.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -52,28 +52,51 @@ when splitting a phase into PRs.
 
 #### PR 4 — Checksum-driven warehouse loading
 
+##### PR 4A — Table-level load audit and physical provenance
+
+- [x] Add [per-table actions](architecture.md#table-load-audit-and-physical-provenance)
+  and direct links to the original writer. Separate verified rows from deletes and copies.
+- [x] Validate action coverage, counts and physical suppliers. Test repeated reuse,
+  replacement, clearing, removal, rollback and append-only protections in Postgres.
+
+##### PR 4B — Load planning and schema management
+
 - [ ] Call `ops.compare_bronze_revisions` to compare the incoming manifest with the revision
   **actually loaded** for the same source and period. Test a warehouse that skipped an
   intermediate lake revision. Stop on incomplete inventories before deleting any rows.
+- [ ] Build a typed plan and dry run showing actions, reasons and estimated writes.
+  Validate quoted identifiers. Prepare new tables, nullable text columns and period
+  indexes with bounded lock waits. Record additive schema changes separately.
+
+##### PR 4C — Transactional bronze loader
+
+- [ ] Serialize writers per source-period and recheck the plan under lock. Prepare
+  required Parquet files before the transaction. Verify checksums, schema and lineage.
 - [ ] Load new tables and replace only changed table-periods with `DELETE` and `COPY`.
   Clear the affected period for removed or newly empty tables. Preserve other periods,
   original headers and text values. Support new columns.
 - [ ] Reuse rows only when checksum versions, accepted-content hashes, compatible schemas
   and row counts agree. Reload when checksum versions differ. A reject-only correction
   should update the audit history with zero accepted rows rewritten.
-- [ ] Record each table's action and distinguish the archive that supplied its physical
-  rows from the revision that most recently confirmed them. Keep `_source_file` and
-  `_source_version` intact on reused rows. Track rows verified separately from rows written.
+- [ ] Write the 4A audit records and preserve `_source_file` and `_source_version`
+  on reused rows. Distinguish an identical reissue from a no-op rerun.
 - [ ] Reconcile all tables, including reused ones, against their manifests and the period
   total against `ops.ingestion_file.bronze_rows`. Record success in `ops.warehouse_load`
-  after reconciliation in the same transaction as the period changes. Verify the current
-  revision after a correction and a replay. Distinguish an identical reissue from a no-op rerun.
+  after reconciliation in the same transaction as the period changes.
 
-#### PR 4 — Performance and availability checks
+##### PR 4D — Integrity and recovery
+
+- [ ] Add deep verification that recomputes warehouse checksums, including reused
+  rows. Detect same-count corruption and demonstrate recovery through explicit replay.
+- [ ] Verify concurrent runs, failure during replacement, rollback, retry and current
+  warehouse provenance after corrections and historical replays.
+
+##### PR 4E — Performance and availability checks
 
 - [ ] Compare selective loading with full-period replacement from the same starting
-  snapshot. Exercise an initial load, unchanged rerun, one-table correction, large
-  correction and schema change. Record dataset size, hardware, commit and repeated timings.
+  snapshot. Exercise initial load, unchanged rerun, identical reissue, small and large
+  corrections, reject-only changes, schema evolution and replay. Record dataset size,
+  hardware, commit and repeated timings.
 - [ ] Measure end-to-end duration, transaction time, rows deleted and copied, tables
   skipped, PostgreSQL write-ahead log (WAL) bytes and peak memory in an isolated stack.
 - [ ] Poll from a separate connection through commit and forced rollback. Record reader
@@ -107,6 +130,11 @@ run saw complete inventories. Repeating the job left manifests and objects uncha
 `EXPLAIN (ANALYZE, BUFFERS)` runs took 4.7–7.6 ms for history and 3.0–3.6 ms for
 table detail (execution only). [SQL fixtures](../tests/warehouse.sql) covered actual
 comparison cases, including a skipped delivery, tied timestamps and a rolled-back load.
+
+**4A** — [Transactional SQL fixtures](../tests/warehouse.sql) traced two consecutive
+reuses to the first writer, then verified replacement and clearing. A missing
+removal failed even when the parent row and table totals matched. The loader and
+measurements on physical bronze data remain in 4C–4E.
 
 ### Phase 2 — Validate Form D on real archives
 

@@ -279,3 +279,138 @@ BEGIN
     THEN RAISE EXCEPTION 'Comparison accepted inconsistent totals'; END IF;
 END $$;
 ROLLBACK;
+
+-- Isolate the table audit from the parent-only fixtures above. Exercise the
+-- deferred commit check explicitly before rolling the test transaction back.
+BEGIN;
+INSERT INTO ops.ingestion_file (source,file_name,version,period,raw_key,sha256,size_bytes,
+                                bronze_at,bronze_rows,rejected_rows,bronze_table_count)
+SELECT 'actions','jan',v,'01','raw/' || v,v,100,now(),n,rejects,tables
+FROM (VALUES ('A',3,0,2), ('B',2,1,1), ('C',2,0,1), ('D',2,0,1), ('E',0,0,1))
+     AS archives(v,n,rejects,tables);
+
+INSERT INTO ops.bronze_table (source,file_name,version,table_name,member_name,parquet_key,
+    rejects_key,row_count,rejected_rows,column_names,content_sha256,rejects_sha256,
+    checksum_version,manifest_origin,run_id)
+SELECT 'actions','jan',v,t,t,'bronze/actions/' || v || '/' || t || '/data.parquet',
+       CASE WHEN v='B' THEN 'rejects/actions/b/rejects.json' END,n,(v='B')::int,
+       ARRAY['id'],repeat(digest,64),CASE WHEN v='B' THEN repeat('f',64) END,1,'live',v
+FROM (VALUES ('A','fund',2,'a'), ('A','extra',1,'e'), ('B','fund',2,'a'),
+             ('C','fund',2,'a'), ('D','fund',2,'d'), ('E','fund',0,'e')) AS items(v,t,n,digest);
+
+CREATE FUNCTION pg_temp.new_load(v text, rows_verified bigint, tables_verified int DEFAULT 1)
+RETURNS bigint LANGUAGE sql AS $$
+    INSERT INTO ops.warehouse_load (source,file_name,version,dagster_run_id,started_at,
+        completed_at,rows_loaded,tables_loaded,load_reason)
+    VALUES ('actions','jan',v,'run-' || v,now(),now(),rows_verified,tables_verified,
+            CASE WHEN v='A' THEN 'initial' ELSE 'revision' END)
+    RETURNING load_id
+$$;
+
+DO $$
+DECLARE
+    a bigint := pg_temp.new_load('A',3,2);
+    b bigint;
+    c bigint;
+    d bigint;
+    e bigint;
+    bad jsonb;
+    candidate ops.warehouse_load_table;
+BEGIN
+    IF has_table_privilege('warehouse','ops.warehouse_load_table','UPDATE,DELETE,TRUNCATE')
+       OR has_table_privilege('bi_reader','ops.warehouse_load_table','SELECT')
+    THEN RAISE EXCEPTION 'Unexpected table audit permissions'; END IF;
+
+    INSERT INTO ops.warehouse_load_table VALUES
+        (a,'fund','insert','initial',0,2,2,0,2,a,10),
+        (a,'extra','insert','initial',0,1,1,0,1,a,3);
+    BEGIN
+        UPDATE ops.warehouse_load SET load_id=DEFAULT WHERE load_id=a;
+        RAISE EXCEPTION 'Load identity was mutable';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        UPDATE ops.warehouse_load_table SET load_id=load_id WHERE load_id=a;
+        RAISE EXCEPTION 'Table audit was mutable';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    b := pg_temp.new_load('B',2);
+    INSERT INTO ops.warehouse_load_table VALUES
+        (b,'fund','reuse','rejects changed',2,2,2,0,0,a,1);
+
+    BEGIN
+        SET CONSTRAINTS ops.check_load_totals IMMEDIATE;
+        RAISE EXCEPTION 'Missing removal passed despite matching parent totals';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO ops.warehouse_load_table VALUES
+        (b,'extra','remove','absent',1,0,0,1,0,NULL,1);
+
+    c := pg_temp.new_load('C',2);
+    candidate := (c,'fund','reuse','rejects changed',2,2,2,0,0,a,1);
+    FOR bad IN SELECT value FROM jsonb_array_elements('[
+        {"action":"skip"}, {"action_reason":" "}, {"verified_rows":1}, {"duration_ms":-1},
+        {"rows_copied":2}, {"rows_deleted":2}, {"physical_load_id":null},
+        {"table_name":"extra"}, {"table_name":"unknown"}
+    ]'::jsonb || jsonb_build_array(jsonb_build_object('physical_load_id',b),
+                                    jsonb_build_object('physical_load_id',c)))
+    LOOP
+        BEGIN
+            INSERT INTO ops.warehouse_load_table SELECT * FROM jsonb_populate_record(candidate,bad);
+            RAISE EXCEPTION 'Invalid audit action accepted: %', bad;
+        EXCEPTION WHEN check_violation OR foreign_key_violation THEN NULL;
+        END;
+    END LOOP;
+    INSERT INTO ops.warehouse_load_table SELECT candidate.*;
+    SET CONSTRAINTS ops.check_load_totals IMMEDIATE;
+    SET CONSTRAINTS ops.check_load_totals DEFERRED;
+    IF NOT EXISTS (SELECT FROM ops.current_warehouse_table WHERE source='actions'
+                   AND confirmed_version='C' AND physical_version='A' AND physical_load_id=a
+                   AND verified_rows=2 AND rows_copied=0 AND rows_deleted=0)
+    THEN RAISE EXCEPTION 'Repeated reuse lost direct physical provenance'; END IF;
+
+    d := pg_temp.new_load('D',2);
+    BEGIN
+        INSERT INTO ops.warehouse_load_table VALUES (d,'fund','reuse','wrong hash',2,2,2,0,0,a,1);
+        RAISE EXCEPTION 'Equal-count correction reused old content';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO ops.warehouse_load_table VALUES (d,'fund','replace','corrected',2,2,2,2,2,d,4);
+    BEGIN
+        e := pg_temp.new_load('D',2);
+        INSERT INTO ops.warehouse_load_table VALUES (e,'fund','reuse','stale',2,2,2,0,0,a,1);
+        RAISE EXCEPTION 'Superseded supplier accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        e := pg_temp.new_load('E',1);
+        INSERT INTO ops.warehouse_load_table VALUES (e,'fund','clear','empty',2,0,0,2,0,NULL,1);
+        SET CONSTRAINTS ops.check_load_totals IMMEDIATE;
+        RAISE EXCEPTION 'Incorrect parent totals accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    IF NOT EXISTS (SELECT FROM ops.current_warehouse_table WHERE source='actions'
+                   AND load_id=d AND physical_load_id=d)
+    THEN RAISE EXCEPTION 'Rollback lost previous supplier'; END IF;
+
+    e := pg_temp.new_load('E',0);
+    INSERT INTO ops.warehouse_load_table VALUES (e,'fund','clear','empty',2,0,0,2,0,NULL,1);
+    SET CONSTRAINTS ops.check_load_totals IMMEDIATE;
+    IF NOT EXISTS (SELECT FROM ops.current_warehouse_table WHERE source='actions'
+                   AND load_id=e AND verified_rows=0 AND physical_load_id IS NULL)
+    THEN RAISE EXCEPTION 'Cleared table still has a supplier'; END IF;
+    SET CONSTRAINTS ops.check_load_totals DEFERRED;
+    BEGIN
+        INSERT INTO ops.warehouse_load (source,file_name,version,dagster_run_id,started_at,
+            completed_at,rows_loaded,tables_loaded,load_reason)
+        VALUES ('actions','jan','A','backdated',now()-interval '1 day',now()-interval '1 day',3,2,'replay')
+        RETURNING load_id INTO a;
+        INSERT INTO ops.warehouse_load_table VALUES
+            (a,'fund','insert','initial',0,2,2,0,2,a,1),
+            (a,'extra','insert','initial',0,1,1,0,1,a,1);
+        SET CONSTRAINTS ops.check_load_totals IMMEDIATE;
+        RAISE EXCEPTION 'Backdated load changed historical predecessors';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
+ROLLBACK;
