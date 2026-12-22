@@ -1,9 +1,11 @@
+import json
 from uuid import uuid4
 
 import pytest
+from psycopg import sql
 
 from pe_platform import storage
-from pe_platform.warehouse.__main__ import report
+from pe_platform.warehouse.__main__ import main, report
 from pe_platform.warehouse.planner import PlanningError, Revision, _decision, _table_action, dry_run
 
 UNCHANGED = {
@@ -35,7 +37,7 @@ def test_missing_writer_blocks_reuse():
         _table_action(UNCHANGED | {"verified_rows": 5, "supplied_rows": None})
 
 
-def test_dry_run_against_committed_history(connect, monkeypatch):
+def test_dry_run_against_committed_history(connect, monkeypatch, capsys):
     source = uuid4().hex
     monkeypatch.setattr(storage, "s3", lambda: pytest.fail("preview accessed the lake"))
 
@@ -63,6 +65,38 @@ def test_dry_run_against_committed_history(connect, monkeypatch):
     assert initial.outcome == "initial" and initial.estimated_copies == 12
     assert initial.actions[0].column_names == ("id",)
     assert initial.actions[0].content_sha256 == "a" * 64
+    assert report(initial)["schema"]["action_counts"] == {
+        "create_table": 2, "create_index": 2, "add_column": 0,
+    }
+    fund = sql.Identifier("bronze", f"{source}__fund")
+    index = sql.Identifier("bronze", f"{source}__fund_period_ix")
+    with connect() as conn:
+        for name, _, _ in original:
+            table = f"{source}__{name}"
+            conn.execute(sql.SQL("""
+                CREATE TABLE bronze.{} (id text, _period text NOT NULL,
+                    _source_file text NOT NULL, _source_version text NOT NULL)
+            """).format(sql.Identifier(table)))
+            conn.execute(sql.SQL("CREATE INDEX {} ON bronze.{} (_period)").format(
+                sql.Identifier(table + "_period_ix"), sql.Identifier(table)))
+            if name == "fund":
+                conn.execute("""
+                    INSERT INTO ops.warehouse_schema_change
+                    (source,file_name,version,table_name,physical_table_name,change_type,
+                     object_name,change_details,dagster_run_id,duration_ms)
+                    VALUES (%s,'jan','A','fund',%s,'create_table',%s,
+                       '{"source_type":"text","source_columns":["id"],
+                         "lineage_columns":["_source_file","_source_version","_period"]}','ddl',1)
+                """, (source, table, table))
+            conn.execute("""
+                INSERT INTO ops.warehouse_schema_change
+                (source,file_name,version,table_name,physical_table_name,change_type,
+                 object_name,change_details,dagster_run_id,duration_ms)
+                VALUES (%s,'jan','A',%s,%s,'create_index',%s,
+                       '{"method":"btree","columns":["_period"],"unique":false}','ddl',1)
+            """, (source, name, table, table + "_period_ix"))
+    # Only fund has a creation event. Load history later establishes small's headers.
+    assert [i.table for i in dry_run(source, "01").schema.issues] == [f"{source}__small"]
     with connect() as conn:
         load = conn.execute(
             """INSERT INTO ops.warehouse_load (source,file_name,version,dagster_run_id,
@@ -78,6 +112,19 @@ def test_dry_run_against_committed_history(connect, monkeypatch):
             )
     noop = dry_run(source, "01")
     assert noop.outcome == "noop" and not noop.actions
+    assert noop.schema.status == "ready" and noop.schema.tables_inspected == 2
+    with connect() as conn:
+        conn.execute(sql.SQL("DROP INDEX {}").format(index))
+        conn.execute(sql.SQL("ALTER TABLE {} DROP COLUMN id").format(fund))
+    drift = dry_run(source, "01")
+    assert drift.outcome == "noop" and drift.schema.status == "blocked"
+    assert {i.code for i in drift.schema.issues} == {"column_drift", "index_drift"}
+    assert all(i.change_id for i in drift.schema.issues)
+    monkeypatch.setattr("sys.argv", ["warehouse", source, "01"])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 1
+    assert json.loads(capsys.readouterr().out)["schema"]["status"] == "blocked"
     publish("B", [("new", 0, "c"), ("small", 0, "d")])
     publish("C", original)
     reissue = dry_run(source, "01")
@@ -88,6 +135,7 @@ def test_dry_run_against_committed_history(connect, monkeypatch):
     assert replay.outcome == "replay"
     assert [a.action for a in replay.actions] == ["remove", "insert", "clear"]
     assert replay.estimated_deletes == 12 and replay.estimated_copies == 0
+    assert replay.schema.issues == drift.schema.issues
     publish("D", [("fund", 10, "a"), ("small", 2, "f")])
     result = report(dry_run(source, "01"))
     assert result["estimated_deletes"] == result["estimated_copies"] == 2

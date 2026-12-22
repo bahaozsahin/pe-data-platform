@@ -4,6 +4,8 @@ from enum import StrEnum, auto
 from typing import Literal
 
 from pe_platform import storage
+from pe_platform.warehouse.catalog import inspect_catalog
+from pe_platform.warehouse.schema import SchemaPlan, plan_schema
 
 Outcome = Literal["initial", "revision", "replay", "noop"]
 
@@ -71,6 +73,7 @@ class LoadPlan:
     warehouse_load_id: int | None
     outcome: Outcome
     actions: tuple[TableAction, ...]
+    schema: SchemaPlan
 
     @property
     def estimated_deletes(self) -> int:
@@ -175,9 +178,14 @@ def dry_run(source: str, period: str, *, replay: Revision | None = None) -> Load
             or sum(r["previous_rows"] is not None for r in rows) != loaded["tables_loaded"]
         ):
             raise PlanningError(f"provenance_mismatch: warehouse load {load_id}")
-        if incoming == previous and replay is None:
-            return LoadPlan(source, period, incoming, previous, load_id, "noop", ())
+        inventory = {
+            a.table_name: None if a.action == LoadAction.REMOVE else a.column_names
+            for a in actions
+        }
+        schema = plan_schema(source, inventory, inspect_catalog(conn))
         outcome: Outcome = "revision" if previous else "initial"
         if replay is not None:
             outcome = "replay"
-        return LoadPlan(source, period, incoming, previous, load_id, outcome, actions)
+        elif incoming == previous:
+            outcome, actions = "noop", ()
+        return LoadPlan(source, period, incoming, previous, load_id, outcome, actions, schema)

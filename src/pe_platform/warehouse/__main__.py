@@ -3,12 +3,15 @@ import argparse
 import json
 from collections import Counter
 from dataclasses import asdict
+from typing import get_args
 
 from pe_platform.warehouse.planner import LoadAction, LoadPlan, PlanningError, Revision, dry_run
+from pe_platform.warehouse.schema import Change
 
 
 def report(plan: LoadPlan) -> dict:
     counts = Counter(a.action for a in plan.actions)
+    changes = Counter(a.change_type for a in plan.schema.actions)
     expected = sum(a.expected_rows for a in plan.actions)
     baseline = expected + sum(a.previous_rows for a in plan.actions)
     writes = plan.estimated_deletes + plan.estimated_copies
@@ -18,6 +21,15 @@ def report(plan: LoadPlan) -> dict:
         "warehouse": asdict(plan.warehouse_revision) if plan.warehouse_revision else None,
         "warehouse_load_id": plan.warehouse_load_id,
         "action_counts": {k: counts[k] for k in LoadAction},
+        "schema": {
+            "status": plan.schema.status, "tables_inspected": plan.schema.tables_inspected,
+            "action_counts": {k: changes[k] for k in get_args(Change)},
+            "actions": [asdict(a) for a in plan.schema.actions],
+            "issues": [asdict(i) for i in plan.schema.issues],
+            "retained_columns": [
+                {"table": table, "column": col} for table, col in plan.schema.retained_columns
+            ],
+        },
         "rows_to_verify": expected, "rows_to_reuse": expected - plan.estimated_copies,
         "estimated_deletes": plan.estimated_deletes, "estimated_copies": plan.estimated_copies,
         "write_reduction_pct": round(100 * (baseline - writes) / baseline, 2) if baseline else None,
@@ -43,6 +55,8 @@ def main():
     except PlanningError as exc:
         parser.error(str(exc))
     print(json.dumps(report(plan), indent=2))
+    if plan.schema.issues:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

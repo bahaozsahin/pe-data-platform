@@ -1,8 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** The read-only planner estimates table-period writes.
-The schema audit ledger is in place. Next, inspect the Postgres catalog and plan
-additive schema changes in PR 4B.2b.
+**Phase 1 in progress.** The read-only planner estimates table-period writes and
+checks schema compatibility. Next, apply and audit safe additions in PR 4B.3.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -69,12 +68,13 @@ when splitting a phase into PRs.
 - [x] **4B.2a** Create the [schema audit ledger](architecture.md#bronze-schema-audit)
   with dbmate. Validate manifest references, event definitions, uniqueness, append-only
   permissions and rollback independently of successful warehouse loads.
-- [ ] **4B.2b** Inspect the Postgres catalog and compare it with established schema
-  history and incoming manifests, including data no-ops. Validate quoted identifiers,
-  byte limits, collisions, column compatibility and index definitions. Extend the dry
-  run with planned additions and blocking drift.
-- [ ] **4B.3** Create tables, nullable text columns and period indexes. Recheck under a
-  schema lock, bound waits and retries, and write 4B.2a events in each DDL transaction.
+- [x] **4B.2b** [Inspect the Postgres catalog](architecture.md#bronze-schema-planning)
+  and compare it with established schema history and incoming manifests, including
+  data no-ops. Validate quoted identifiers, byte limits, collisions, column compatibility
+  and index definitions. Extend the dry run with planned additions and blocking drift.
+- [ ] **4B.3** Reject blocked plans. Create tables, nullable text columns and period
+  indexes using quoted identifiers. Recheck under a schema lock, bound waits and
+  retries, and write 4B.2a events in each DDL transaction.
   Verify preparation and a no-op rerun across the real ADV schemas.
 
 ##### PR 4C — Transactional bronze loader
@@ -155,6 +155,14 @@ schema event types, direct manifest links, duplicate and invalid events, and rol
 of a table and its audit event together. Upgrading an isolated warehouse preserved
 all 11 ADV archive records and 1,111 manifest entries. The migration created no
 bronze objects or historical events.
+
+**4B.2b** — Eleven independent ADV previews against empty bronze inspected 1,111
+manifest entries and 787 distinct headers. Each proposed the same 101 tables and
+101 indexes. All 202 names were distinct and the longest was 63 bytes. Each preview
+used nine database statements including transaction setup. Local planning took
+29.6–45.1 ms per month across two passes with empty bronze. Operations and lake
+checks matched before and after. [Planner tests](../tests/test_warehouse_planner.py)
+detected a dropped column and index during both a data no-op and a removal on replay.
 
 ### Phase 2 — Validate Form D on real archives
 
