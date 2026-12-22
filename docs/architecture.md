@@ -153,6 +153,32 @@ runs the loader, so foreign-key row locks require a column-level update grant on
 `load_id`. Statement triggers reject actual updates. An administrator or table owner
 can still alter these protections.
 
+### Bronze load planning
+
+The [planner](../src/pe_platform/warehouse/planner.py) exposes
+`dry_run(source, period, *, replay=None)` and a [JSON preview](../README.md#preview-a-bronze-load).
+One read-only, repeatable-read transaction pairs the latest published lake revision
+or explicit filename and version with the current successful warehouse load for
+that source and period. A pending download cannot displace a published target.
+
+Validate both inventories with `ops.compare_bronze_revisions`, then check previous
+table counts, row totals and the recorded physical writer before returning a plan.
+Missing evidence blocks even an ordinary rerun. The same confirmed identity gives
+an archive-level `noop` with no actions. A distinct identical reissue still needs
+confirmation. Explicit replay compares the selected archive against the current load.
+
+The frozen plan carries the baseline load ID, both archive identities and ordered
+table actions with reasons, manifest headers, checksums and Parquet keys. New tables
+use `insert` even when empty. An incompatible checksum or changed column set requires
+replacement for populated tables. Identical accepted data can be reused across
+reject and column-order changes. Only reuse carries a prior physical load ID.
+
+Estimate row writes as deletes plus copies. Compare with deleting all previous
+rows and copying all incoming rows. A zero denominator gives a NULL percentage.
+These estimates exclude schema changes, WAL and elapsed time. Catalog inspection
+and physical verification are later steps. The loader must replan under its
+period lock before execution because a preview reserves no warehouse state.
+
 ### Comparing revisions
 
 The [comparison migration](../db/migrations/20261222191249_revision_comparisons.sql)
@@ -352,7 +378,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Implement [warehouse planning, loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
+1. Implement [schema preparation, loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.

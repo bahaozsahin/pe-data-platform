@@ -2,17 +2,14 @@
 
 import hashlib
 import io
-import os
 import zipfile
 from pathlib import Path
 from uuid import uuid4
 
-import psycopg
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from botocore.exceptions import ClientError
-from psycopg.rows import dict_row
 
 from pe_platform import bronze, ingest, storage
 from pe_platform.assets import maintenance
@@ -60,24 +57,6 @@ def test_bad_archive_and_reject_gate_publish_nothing(lake):
     with pytest.raises(ValueError, match="malformed"):
         bronze._write_archive(record, ingest.form_d_table_name, "\t", "run")
     assert list(lake) == ["raw"]
-
-
-@pytest.fixture
-def connect(monkeypatch):
-    if not os.getenv("PUBLICATION_TEST_HOST"):
-        pytest.skip("needs publication_test")
-
-    def connect():
-        return psycopg.connect(
-            dbname="publication_test",
-            host=os.environ["PUBLICATION_TEST_HOST"],
-            user="warehouse",
-            password=os.environ["WAREHOUSE_PASSWORD"],
-            row_factory=dict_row,
-        )
-
-    monkeypatch.setattr(storage, "warehouse", connect)
-    return connect
 
 
 def test_replacement_visibility_and_recovery(lake, monkeypatch, connect):
