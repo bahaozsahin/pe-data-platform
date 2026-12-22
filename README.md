@@ -107,6 +107,46 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
   -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
 ```
 
+## Audit revisions
+
+After migration, open `docker compose exec postgres psql -U warehouse -d warehouse`.
+Use the first query to find a delivery, then inspect the affected tables for that period.
+
+```sql
+SELECT source, period, revision_number, previous_version, version, downloaded_at,
+       comparison_status, row_delta, tables_changed, tables_added, tables_removed,
+       is_latest_download, is_current_bronze, is_current_warehouse
+FROM ops.revision_history
+ORDER BY source, period, revision_number;
+
+SELECT revision_number, table_name, change_type, row_delta, content_changed,
+       rejects_changed, previous_raw_key, raw_key,
+       (previous_manifest).parquet_key AS previous_parquet,
+       (current_manifest).parquet_key AS current_parquet
+FROM ops.revision_table_changes
+WHERE source = 'form_adv' AND period = '2026-01' AND change_type <> 'unchanged'
+ORDER BY revision_number, table_name;
+```
+
+A zero row delta can hide corrected values. Check the change flags and
+[comparison status](docs/architecture.md#comparing-revisions). A single published
+delivery shows an initial baseline. A gap is reported as `unavailable`.
+
+To compare the latest lake delivery directly with the archive currently loaded
+in Postgres, use the two current views. Periods awaiting their first load have
+no warehouse match and are omitted.
+
+```sql
+SELECT b.source, b.period, w.version AS loaded, b.version AS published,
+       d.table_name, d.change_type, d.row_delta
+FROM ops.current_bronze_revision b
+JOIN ops.current_warehouse_revision w USING (source, period)
+CROSS JOIN LATERAL ops.compare_bronze_revisions(
+    b.source, w.file_name, w.version, b.file_name, b.version
+) d
+WHERE d.change_type <> 'unchanged';
+```
+
 ## Design notes
 
 Full reference: [docs/architecture.md](docs/architecture.md).

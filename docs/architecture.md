@@ -60,6 +60,8 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.current_bronze_revision` | view | Most recently downloaded published archive per source and period, independent of warehouse load order. |
 | ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
 | ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
+| ops | `ops.revision_history` | view | One row per download with its predecessor, change counts and lake and warehouse state. |
+| ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | Mirrors lake bronze: all `text`, upstream column names quoted as-is, plus `_source_file`, `_source_version`, `_period`. Load = delete the period's rows, then `COPY`, in one transaction. A column new upstream is added as `text`; older periods keep `NULL` there. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
@@ -113,6 +115,47 @@ A pending download or rolled-back replacement cannot change the current revision
 The warehouse role has no ordinary update, delete or truncate privileges on the load
 history. As table owner it can change privileges. The history is an operational audit
 trail, with no protection against deliberate changes by an administrator.
+
+### Comparing revisions
+
+The [comparison migration](../db/migrations/20261222191249_revision_comparisons.sql)
+adds two ordinary views over Postgres metadata. [Audit queries](../README.md#audit-revisions)
+need no lake reads or refresh job. Within each source and period, number **all** downloads
+oldest first, breaking ties by descending filename and version. This reverses the current
+lake view's order. A pending or incomplete predecessor remains visible. A reconstruction
+or warehouse replay never reorders the downloads. Use the full archive key for identity.
+
+`ops.revision_history` shows both archive keys, raw paths, ZIP hashes, source modification,
+download and conversion times, row deltas and table counts by outcome. The latest download,
+current published lake revision and current warehouse revision can be three different rows.
+`successful_load_count` and `last_loaded_at` cover all successful loads of that exact archive,
+including replays. The comparison status is `initial`, `compared`, `incomparable` if any
+shared table has incompatible hashes, or `unavailable` for a gap.
+
+`ops.revision_table_changes` calls the same function that the planned loader will use.
+Its `previous_manifest` and `current_manifest` fields are complete `ops.bronze_table`
+records, including object keys, hashes, ordered headers, recording times, origins and run IDs.
+Missing sides are NULL. A digest difference identifies an affected table. Locating
+individual corrected business records requires examining the archived data.
+
+| Table outcome | Evidence |
+|---|---|
+| `initial` | First complete baseline requested with both previous identifiers NULL. Deltas are NULL. |
+| `added`, `removed` | Table present on one side of a valid pair. Count the absent side as zero for signed deltas. |
+| `changed` | Accepted checksum, rejects, row count, column membership or column order differs. |
+| `unchanged` | All comparable evidence agrees, even if the ZIP bytes differ. |
+| `incomparable` | Checksum versions differ. Hash flags are NULL. Schema and row counts remain observable. |
+| `unavailable` | Invalid pair or incomplete inventory. Return one row with NULL table name, flags and deltas. Summary change counts are NULL. |
+
+For shared tables, `schema_changed` compares column names as a set. `column_order_changed`
+reports a permutation of that same set. The accepted digest includes the schema.
+Check `rejects_changed` independently because reject-only corrections can reuse accepted rows.
+
+Call `ops.compare_bronze_revisions(source, previous_file, previous_version, file, version)`
+for an explicit pair. Require the same period and reconcile each inventory against its
+committed table count and accepted and rejected totals. The loader must stop on
+`unavailable` and reload `incomparable` tables. If Postgres skipped B between A and C,
+history compares B to C while the loader compares A to C. This also supports reverse replays.
 
 ## Table manifests
 
@@ -265,12 +308,13 @@ Grains and keys are confirmed against real data when each staging model is built
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
 | Separate successful loads from archive revisions | Replaying an archive adds a processing event without overwriting earlier load evidence. | Failed attempts need independent retention beyond Dagster. |
+| Compare manifests on demand with one SQL function | History and selective loading share comparison rules while choosing their own predecessors. | Measured metadata query costs justify caching results. |
 | One Dagster module per source or layer | Parallel branches add modules instead of editing one shared file; asset keys do not depend on the module. | A source needs shared state with another. |
 | Superset without Redis/Celery | Single local user; file cache is enough. | More than one user. |
 
 ## Build order
 
-1. Compare revisions, then build the Postgres bronze loader and reconciliation.
+1. Build the checksum-driven Postgres bronze loader, reconciliation and Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
