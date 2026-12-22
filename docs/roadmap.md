@@ -1,7 +1,8 @@
 # Roadmap
 
 **Phase 1 in progress.** The read-only planner estimates table-period writes.
-Next, inspect the Postgres catalog and plan additive schema changes in PR 4B.2.
+The schema audit ledger is in place. Next, inspect the Postgres catalog and plan
+additive schema changes in PR 4B.2b.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -65,10 +66,15 @@ when splitting a phase into PRs.
   [read-only preview](../README.md#preview-a-bronze-load) with actions, reasons and
   write estimates. Compare against the actual warehouse load. Test skipped revisions,
   replay, reissues, no-op reruns and incomplete inventories.
-- [ ] **4B.2** Inspect the catalog and plan schema changes. Validate quoted identifiers,
-  byte limits, collisions and compatibility. Add a dbmate migration for the schema audit.
+- [x] **4B.2a** Create the [schema audit ledger](architecture.md#bronze-schema-audit)
+  with dbmate. Validate manifest references, event definitions, uniqueness, append-only
+  permissions and rollback independently of successful warehouse loads.
+- [ ] **4B.2b** Inspect the Postgres catalog and compare it with established schema
+  history and incoming manifests, including data no-ops. Validate quoted identifiers,
+  byte limits, collisions, column compatibility and index definitions. Extend the dry
+  run with planned additions and blocking drift.
 - [ ] **4B.3** Create tables, nullable text columns and period indexes. Recheck under a
-  schema lock, bound waits and retries, and record each change in its DDL transaction.
+  schema lock, bound waits and retries, and write 4B.2a events in each DDL transaction.
   Verify preparation and a no-op rerun across the real ADV schemas.
 
 ##### PR 4C — Transactional bronze loader
@@ -143,6 +149,12 @@ measurements on physical bronze data remain in 4C–4E.
 including 14 empty tables, and 5,119,064 row copies. Operations metadata and lake
 checks matched before and after. [Planner tests](../tests/test_warehouse_planner.py)
 covered a warehouse that skipped a delivery and a replay of that skipped archive.
+
+**4B.2a** — [SQL fixtures](../tests/warehouse_schema_change.sql) exercise all three
+schema event types, direct manifest links, duplicate and invalid events, and rollback
+of a table and its audit event together. Upgrading an isolated warehouse preserved
+all 11 ADV archive records and 1,111 manifest entries. The migration created no
+bronze objects or historical events.
 
 ### Phase 2 — Validate Form D on real archives
 

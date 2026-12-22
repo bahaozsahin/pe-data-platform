@@ -42,6 +42,7 @@ jobs:
           docker compose run --rm migrate
           docker compose run --rm migrate status --exit-code
           docker compose exec -T postgres psql -U warehouse -d warehouse -v ON_ERROR_STOP=1 < tests/warehouse.sql
+          docker compose exec -T postgres psql -U warehouse -d warehouse -v ON_ERROR_STOP=1 < tests/warehouse_schema_change.sql
       - name: Verify transactional rollback
         run: |
           cat > db/migrations/99991231000000_failure.sql <<'SQL'

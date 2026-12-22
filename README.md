@@ -107,6 +107,23 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
   -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
 ```
 
+## Audit bronze schema changes
+
+Use `ops.schema_migrations` for reviewed dbmate migrations. The separate
+[bronze schema audit](docs/architecture.md#bronze-schema-audit) records source-driven
+additions. This query will return rows once the schema manager ships in PR 4B.3.
+
+```sql
+SELECT c.applied_at, c.change_type, c.physical_table_name, c.object_name,
+       c.change_details, c.duration_ms, c.dagster_run_id AS schema_run,
+       m.run_id AS manifest_run, m.source, m.file_name, m.version, m.member_name,
+       f.raw_key
+FROM ops.warehouse_schema_change c
+JOIN ops.bronze_table m USING (source, file_name, version, table_name)
+JOIN ops.ingestion_file f USING (source, file_name, version)
+ORDER BY c.applied_at DESC, c.change_id DESC;
+```
+
 ## Preview a bronze load
 
 Run the [read-only planner](docs/architecture.md#bronze-load-planning) for one
