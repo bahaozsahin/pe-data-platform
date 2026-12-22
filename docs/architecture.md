@@ -65,6 +65,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.revision_history` | view | One row per download with its predecessor, change counts and lake and warehouse state. |
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
+| ops | `ops.warehouse_schema_change` | Bronze schema manager *planned* | One committed table, column or index creation per managed object, linked to the manifest that required it. |
 | bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | All `text`, quoted source headers, `_source_file`, `_source_version`, `_period`. Replace changed table-periods with `DELETE` and `COPY` in one period transaction. New columns are nullable `text`. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
@@ -86,6 +87,37 @@ Each SQL file runs in a transaction. Strict ordering rejects late additions with
 version numbers. CI checks that merged migration files stay unchanged, applies the
 migrations twice, checks BI grants and exercises rollback. Correct deployed schema
 changes with new files. See the [migration commands](../README.md#warehouse-migrations).
+
+### Bronze schema audit
+
+The [schema audit migration](../db/migrations/20261222203019_warehouse_schema_change.sql)
+creates an empty, append-only ledger for source-driven changes. dbmate manages the
+ledger itself. The planned schema manager will write each event in the same transaction
+as its DDL. A failure rolls both back. Schema preparation can succeed before a data
+load fails, so the ledger has no dependency on `ops.warehouse_load`.
+
+Each event references the exact published `ops.bronze_table` entry by source, filename,
+version and logical table. The target is `bronze.{source}__{table_name}`. The event
+records its own Dagster run ID, database timestamp and duration in milliseconds.
+[Join the event to its manifest](../README.md#audit-bronze-schema-changes) to recover
+the original inputs and distinguish the publishing run from the schema change.
+
+| Change type | Object name | Required JSON definition |
+|---|---|---|
+| `create_table` | Physical table name | `source_columns` in manifest order, `source_type` of `text` and `lineage_columns` in order `_source_file`, `_source_version`, `_period` |
+| `add_column` | Exact source header | `column` matches `column_name` and appears in the manifest, `data_type` is `text` and `nullable` is true |
+| `create_index` | Physical index name | `method` is `btree`, `columns` contains only `_period` and `unique` is false |
+
+Only column additions set `column_name`. The database checks the complete JSON
+definition. Relation names are unique across the bronze schema. Each physical table
+can have one managed period index and one addition per column across all deliveries.
+Initial headers cannot be added again. A prior column or index event also establishes
+that the table already existed. The catalog inspector will check physical drift separately.
+
+The manifest foreign key needs a row lock under the owner role. A column-level
+`UPDATE` grant on `ops.bronze_table.run_id` permits the lock. A statement trigger
+rejects actual updates. The schema ledger denies update, delete and truncate.
+Use a forward migration for corrections. Downgrading would discard audit history.
 
 ## Revision history
 
@@ -366,7 +398,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Retain every published Parquet and reject revision | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
 | Reconstruct from verified ZIPs in a manual job | Period-only files may belong to a later revision. Operators can control the cost of replay and distinguish it from original processing. | Historical parser versions are needed for reproducibility. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
-| dbmate for warehouse DDL | Versioned SQL gives fresh and existing volumes the same upgrade path. The migration ledger links applied versions to reviewed files in Git. | Schema changes require coordination across multiple deployments. |
+| dbmate for reviewed DDL, separate ledger for source-driven additions | Track infrastructure versions in Git and trace generated bronze objects to the triggering delivery even if the load fails. | Upstream evolution requires destructive changes. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
@@ -378,7 +410,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Implement [schema preparation, loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
+1. Implement [catalog inspection, schema preparation, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
