@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** The table audit can trace physical rows across reissues.
-Next, build the load planner and additive schema management in PR 4B.
+**Phase 1 in progress.** The read-only planner estimates table-period writes.
+Next, inspect the Postgres catalog and plan additive schema changes in PR 4B.2.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -61,12 +61,15 @@ when splitting a phase into PRs.
 
 ##### PR 4B — Load planning and schema management
 
-- [ ] Call `ops.compare_bronze_revisions` to compare the incoming manifest with the revision
-  **actually loaded** for the same source and period. Test a warehouse that skipped an
-  intermediate lake revision. Stop on incomplete inventories before deleting any rows.
-- [ ] Build a typed plan and dry run showing actions, reasons and estimated writes.
-  Validate quoted identifiers. Prepare new tables, nullable text columns and period
-  indexes with bounded lock waits. Record additive schema changes separately.
+- [x] **4B.1** Build the [typed load plan](architecture.md#bronze-load-planning) and
+  [read-only preview](../README.md#preview-a-bronze-load) with actions, reasons and
+  write estimates. Compare against the actual warehouse load. Test skipped revisions,
+  replay, reissues, no-op reruns and incomplete inventories.
+- [ ] **4B.2** Inspect the catalog and plan schema changes. Validate quoted identifiers,
+  byte limits, collisions and compatibility. Add a dbmate migration for the schema audit.
+- [ ] **4B.3** Create tables, nullable text columns and period indexes. Recheck under a
+  schema lock, bound waits and retries, and record each change in its DDL transaction.
+  Verify preparation and a no-op rerun across the real ADV schemas.
 
 ##### PR 4C — Transactional bronze loader
 
@@ -135,6 +138,11 @@ comparison cases, including a skipped delivery, tied timestamps and a rolled-bac
 reuses to the first writer, then verified replacement and clearing. A missing
 removal failed even when the parent row and table totals matched. The loader and
 measurements on physical bronze data remain in 4C–4E.
+
+**4B.1** — Dry runs across 11 ADV months planned 1,111 initial table actions,
+including 14 empty tables, and 5,119,064 row copies. Operations metadata and lake
+checks matched before and after. [Planner tests](../tests/test_warehouse_planner.py)
+covered a warehouse that skipped a delivery and a replay of that skipped archive.
 
 ### Phase 2 — Validate Form D on real archives
 

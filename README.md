@@ -107,6 +107,25 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
   -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
 ```
 
+## Preview a bronze load
+
+Run the [read-only planner](docs/architecture.md#bronze-load-planning) for one
+published period. Use the filename and version from `ops.revision_history` to
+preview a historical replay.
+
+```sh
+docker compose exec -T dagster-webserver python -m pe_platform.warehouse form_adv 2026-01
+docker compose exec -T dagster-webserver python -m pe_platform.warehouse form_d 2026-Q1
+docker compose exec -T dagster-webserver python -m pe_platform.warehouse form_adv 2026-01 \
+  --replay "<file_name>" "<version>"
+```
+
+The JSON report lists the warehouse and target revisions, table decisions, reasons
+and estimated row writes. `noop` means the same archive is already confirmed.
+A missing target, incomplete inventory or inconsistent load history returns a
+nonzero exit code. The preview reads only Postgres metadata. It never downloads
+files, changes schemas or loads data.
+
 ## Audit revisions
 
 After migration, open `docker compose exec postgres psql -U warehouse -d warehouse`.
