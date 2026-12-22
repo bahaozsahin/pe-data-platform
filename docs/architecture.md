@@ -7,7 +7,7 @@ their contracts below are what to build to. Change this file when a decision cha
 
 1. **Free and open source, one machine.** Everything runs in Docker within ~16 GB.
 2. **The lake is the archive, Postgres is the warehouse.** All data after bronze lives in Postgres.
-   The lake is only read to (re)load Postgres.
+   The pipeline reads the lake for conversion, reconstruction and warehouse loading.
 3. **Every step is idempotent.** Data is written first, state last. A rerun after a failure
    finishes the job; a rerun with nothing new changes nothing.
 4. **Never lose a row silently.** Malformed rows are quarantined; systematic breakage fails the run.
@@ -53,10 +53,10 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | Layer | Where | Written by | Contract |
 |---|---|---|---|
 | raw | `raw/{source}/period={p}/version={v}/{file}` | `raw_form_*` assets | Byte-exact upstream zip. Never overwritten or deleted. One object per revision. |
-| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | `bronze_form_*` assets | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
-| rejects | `rejects/` [revision paths](#revision-specific-publication) | `bronze_form_*` assets | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
-| ops | `ops.ingestion_file` | raw and lake bronze assets | One row per (source, file, version). Stage timestamps and run IDs are recorded after the data is written. |
-| ops | `ops.bronze_table` | lake bronze assets | One manifest entry per published archive revision and logical table. |
+| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
+| rejects | `rejects/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
+| ops | `ops.ingestion_file` | Raw and bronze assets, backfill | One row per (source, file, version). Backfill sets only the manifest table count. |
+| ops | `ops.bronze_table` | Bronze assets and backfill | One manifest entry per published archive revision and logical table. |
 | ops | `ops.current_bronze_revision` | view | Most recently downloaded published archive per source and period, independent of warehouse load order. |
 | ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
 | ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
@@ -158,6 +158,32 @@ without changing any committed revision. Never infer publication from a bucket l
 When downloads tie, filename and version break the tie deterministically. This ordering
 describes observation by the platform. The SEC's publication chronology may differ.
 
+### Historical manifest backfill
+
+The manual [Dagster job](../src/pe_platform/assets/maintenance.py) defaults to a
+[dry run](../README.md#backfill-historical-manifests). It checks existing inventory
+totals and selects only completed conversions without a table count. It never
+discovers remote files, calls the SEC or writes warehouse load history.
+
+Process one archive at a time, newest download first within each period, following
+the current view's tie breakers. Try the live publisher's period lock and recheck
+completion under the lock. A busy lock or reconstruction failure stops that period.
+Continue independent periods, then fail the run so outstanding work is visible.
+Retrying skips committed revisions without lake access.
+
+Verify the archived ZIP, then apply the live parser, reject gate and checksum rules.
+Compare accepted and rejected totals separately against the original conversion.
+For legacy Parquet with matching file and version on every row, require identical
+ordered headers, row count and accepted content checksum. Conflicting evidence blocks
+publication. Missing, empty, unattributed or other-revision files cannot corroborate
+the reconstructed values. Record these tables in the Dagster log. Legacy reject
+JSON lacks revision lineage, so only its original recorded total can be reconciled.
+
+Keep all period-only objects. Commit the reconstructed manifest and set only
+`bronze_table_count` on the archive in one transaction. Preserve the original
+conversion time, counts and run ID, including unknown values. Each new entry records
+`manifest_origin='reconstructed'`, the backfill run ID and its actual recording time.
+
 ### Checksum format v1
 
 The archive SHA-256 covers ZIP bytes. The following checksums cover parsed text.
@@ -232,6 +258,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | SeaweedFS for object storage | Apache 2.0, maintained, one light container. MinIO's free edition is in maintenance mode. | It blocks a needed S3 feature. |
 | Plain Parquet | One writer and one loader. Committed manifests will define which objects are readable together. | A query engine reads the lake directly. |
 | Retain every published Parquet and reject revision | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
+| Reconstruct from verified ZIPs in a manual job | Period-only files may belong to a later revision. Operators can control the cost of replay and distinguish it from original processing. | Historical parser versions are needed for reproducibility. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
 | dbmate for warehouse DDL | Versioned SQL gives fresh and existing volumes the same upgrade path. The migration ledger links applied versions to reviewed files in Git. | Schema changes require coordination across multiple deployments. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
@@ -243,7 +270,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Backfill legacy inventories and compare revisions, then build the Postgres bronze loader and reconciliation.
+1. Compare revisions, then build the Postgres bronze loader and reconciliation.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.

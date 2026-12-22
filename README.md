@@ -45,6 +45,30 @@ Form D comes from sec.gov, which asks automated clients for a contact. Set
 
 Tests: `docker compose exec dagster-webserver pytest tests`
 
+## Backfill historical manifests
+
+For archives converted before revision-specific publication, launch
+`bronze_manifest_backfill_job` in Dagster. The default run lists eligible archives
+and total ZIP bytes without accessing the lake. New installations can skip this step.
+
+To reconstruct one month, use this Launchpad configuration.
+
+```yaml
+ops:
+  backfill_manifests:
+    config:
+      source: form_adv
+      period: "2026-01"
+      dry_run: false
+```
+
+Use `form_d` and a quarter such as `"2026-Q1"` for Form D. Omit `period` for all
+periods and `source` for both sources. Review the preview before setting `dry_run`
+to false. The job reads local ZIPs and retains old objects, so allow space for
+another copy of the converted data. Review `legacy_unverified` in the run log for
+tables without an independent comparison. Resolve discrepancies or wait for a
+busy writer, then rerun. Completed revisions are skipped.
+
 ## Warehouse migrations
 
 `docker compose up -d` runs dbmate after Postgres is healthy. Both Dagster services wait
@@ -93,7 +117,8 @@ Full reference: [docs/architecture.md](docs/architecture.md).
 - **[Table manifests](docs/architecture.md#revision-specific-publication)** publish new
   Parquet and reject files together per revision. Read `ops.current_bronze_revision`
   joined to `ops.bronze_table` on `(source, file_name, version)` for the current keys.
-  Older period-only files remain intact and await a separate backfill.
+  [Historical reconstruction](docs/architecture.md#historical-manifest-backfill)
+  preserves older period-only files.
 - **Idempotent:** state is written after the data, so interrupted runs can simply be rerun.
 - **Bronze is all text:** typing belongs in the dbt staging layer.
 - **Postgres holds everything after bronze:** the lake is the archive; dbt (dbt-postgres) builds
