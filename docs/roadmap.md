@@ -1,7 +1,7 @@
 # Roadmap
 
-**Phase 1 in progress.** Live publication and historical reconstruction now share
-the same manifest format. Next, compare revisions in `ops.revision_history`.
+**Phase 1 in progress.** Revision history now shows table-level changes and gaps.
+Next, use those comparison rules to load changed table-periods into Postgres.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -44,15 +44,15 @@ when splitting a phase into PRs.
 - [x] **3B.2** [Reconstruct historical manifests](architecture.md#historical-manifest-backfill)
   from verified local ZIPs. Preserve original counts, timestamps and run IDs. Record the
   reconstruction separately. Verify recovery, reader visibility and a no-op rerun.
-- [ ] **3C** Expose `ops.revision_history` with previous and current revision identities, timestamps,
-  raw keys, row deltas and tables added, removed, changed or unchanged. Distinguish the
-  revision currently in Postgres from a newer archive still awaiting a successful load.
-- [ ] **3C** Test equal-count corrections, reject-only changes, removal and reintroduction,
-  unchanged reissues and incompatible checksum versions. Trace both sides to archived inputs.
+- [x] **3C** Expose [revision comparisons](architecture.md#comparing-revisions) in
+  `ops.revision_history` and `ops.revision_table_changes`. Trace both archives and
+  distinguish the latest download, published lake revision and current warehouse load.
+- [x] **3C** Test equal-count corrections, reject-only changes, removal and reintroduction,
+  unchanged reissues, incomplete inventories and incompatible checksum versions.
 
 #### PR 4 — Checksum-driven warehouse loading
 
-- [ ] Compare the incoming [manifest](architecture.md#table-manifests) with the revision
+- [ ] Call `ops.compare_bronze_revisions` to compare the incoming manifest with the revision
   **actually loaded** for the same source and period. Test a warehouse that skipped an
   intermediate lake revision. Stop on incomplete inventories before deleting any rows.
 - [ ] Load new tables and replace only changed table-periods with `DELETE` and `COPY`.
@@ -101,6 +101,12 @@ Accepted content matched 1,097 legacy tables. The remaining 14 were empty and la
 row-level lineage. The two runs took 7 and 65 seconds and added 105.6 MB of revision
 objects while preserving every legacy object. All 213 reader checks during the second
 run saw complete inventories. Repeating the job left manifests and objects unchanged.
+
+**3C** — The isolated ADV dataset contained one archive per month. The views returned
+11 baselines and 1,111 table entries with the same totals. Three PostgreSQL 17
+`EXPLAIN (ANALYZE, BUFFERS)` runs took 4.7–7.6 ms for history and 3.0–3.6 ms for
+table detail (execution only). [SQL fixtures](../tests/warehouse.sql) covered actual
+comparison cases, including a skipped delivery, tied timestamps and a rolled-back load.
 
 ### Phase 2 — Validate Form D on real archives
 
