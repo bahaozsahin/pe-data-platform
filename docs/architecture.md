@@ -59,11 +59,13 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.bronze_table` | Bronze assets and backfill | One manifest entry per published archive revision and logical table. |
 | ops | `ops.current_bronze_revision` | view | Most recently downloaded published archive per source and period, independent of warehouse load order. |
 | ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
+| ops | `ops.warehouse_load_table` | Postgres loader *planned* | One action per load and logical table, including removals. Records verified rows, writes and the physical supplier. |
+| ops | `ops.current_warehouse_table` | view | Tables in the current warehouse load with confirming and physical archive identities. |
 | ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
 | ops | `ops.revision_history` | view | One row per download with its predecessor, change counts and lake and warehouse state. |
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
-| bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | Mirrors lake bronze: all `text`, upstream column names quoted as-is, plus `_source_file`, `_source_version`, `_period`. Load = delete the period's rows, then `COPY`, in one transaction. A column new upstream is added as `text`; older periods keep `NULL` there. |
+| bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | All `text`, quoted source headers, `_source_file`, `_source_version`, `_period`. Replace changed table-periods with `DELETE` and `COPY` in one period transaction. New columns are nullable `text`. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -112,9 +114,44 @@ table counts, and reason (`initial`, `revision` or `replay`). Failed attempts re
 Dagster. The view orders successful loads by completion time, then load ID to break ties.
 A pending download or rolled-back replacement cannot change the current revision.
 
-The warehouse role has no ordinary update, delete or truncate privileges on the load
-history. As table owner it can change privileges. The history is an operational audit
-trail, with no protection against deliberate changes by an administrator.
+### Table load audit and physical provenance
+
+The [table audit migration](../db/migrations/20261222193303_warehouse_load_table.sql) adds
+`ops.warehouse_load_table` with key `(load_id, table_name)`. The planned loader will
+serialize writers per source and period, reconcile the physical data, then insert
+the parent and all actions in that same transaction. An ordinary no-op rerun writes
+neither. A new delivery with identical accepted content still records its confirmation.
+
+| Action | Meaning | Physical load |
+|---|---|---|
+| `insert` | First appearance or return after removal. Copy the incoming rows. | This load if populated |
+| `replace` | Delete the prior rows and copy the incoming nonempty table. | This load |
+| `reuse` | Verify retained rows without deleting or copying any. | Original writer if populated |
+| `clear` | The table remains in the manifest with zero rows. | NULL |
+| `remove` | The incoming manifest omits a previous table. Delete its period. | NULL |
+
+Every action records a reason, elapsed milliseconds, previous, expected and verified
+counts, and actual rows deleted and copied. Absent sides count as zero. Parent
+`rows_loaded` sums verified rows, including reused rows. `tables_loaded` counts the
+incoming tables, including empty ones and excluding removals.
+
+`ops.expected_load_tables` compares the target with the preceding successful **warehouse**
+load for that period using the [revision comparison](#comparing-revisions) function.
+Insert checks require matching manifest counts and table membership. Reuse requires
+compatible checksums, equal accepted content, column membership and row count. Reject
+or header-order changes alone allow reuse. A deferred check at commit rejects missing
+actions, inconsistent totals and backdated loads. These checks validate audit claims
+against metadata. The loader must separately verify the physical rows.
+
+When A writes rows and B and C reuse them, C's `physical_load_id` points directly to A.
+Keep A's `_source_file` and `_source_version` on those rows. The
+[current table view](../README.md#audit-warehouse-loads) exposes C as the confirming
+archive and A as the supplier. The view includes empty tables and omits removals.
+
+Both audit tables deny deletes, truncation and table-wide updates. The owner also
+runs the loader, so foreign-key row locks require a column-level update grant on
+`load_id`. Statement triggers reject actual updates. An administrator or table owner
+can still alter these protections.
 
 ### Comparing revisions
 
@@ -308,13 +345,14 @@ Grains and keys are confirmed against real data when each staging model is built
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
 | Separate successful loads from archive revisions | Replaying an archive adds a processing event without overwriting earlier load evidence. | Failed attempts need independent retention beyond Dagster. |
+| Preserve the original physical load across reuse | Reissues can confirm existing data without rewriting lineage or following a chain of loads. | One table-period contains rows supplied by multiple loads. |
 | Compare manifests on demand with one SQL function | History and selective loading share comparison rules while choosing their own predecessors. | Measured metadata query costs justify caching results. |
 | One Dagster module per source or layer | Parallel branches add modules instead of editing one shared file; asset keys do not depend on the module. | A source needs shared state with another. |
 | Superset without Redis/Celery | Single local user; file cache is enough. | More than one user. |
 
 ## Build order
 
-1. Build the checksum-driven Postgres bronze loader, reconciliation and Dagster assets.
+1. Implement [warehouse planning, loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
