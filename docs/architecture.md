@@ -337,6 +337,30 @@ table transactions and 202 linked events. Manager time was 746 ms for initial
 preparation and a median of 61 ms per month on the 11-month second pass, which
 required no DDL. A schema `noop` can coexist with an `initial` data load.
 
+### Parquet input preparation
+
+The [input reader](../src/pe_platform/warehouse/inputs.py) takes a load plan and
+prepares local files before the period transaction. It rejects blocked schemas
+and unsupported incoming checksum versions. A version change can trigger replacement
+only if the reader understands the incoming version.
+
+Download only `insert`, `replace` and `clear` inputs, including header-only files.
+Check each manifest key against the publisher's [revision path](#revision-specific-publication)
+before any download. This also identifies empty inputs that lack row-level lineage.
+Reuse, removal and ordinary no-op plans need no files. The reader never creates
+a bucket, lists objects or falls back to a period-only key.
+
+Validate one table at a time. Require the exact ordered text headers followed by
+`_source_file` and `_source_version`. Check both values on every row, reject NUL
+characters that PostgreSQL text cannot store, and verify the accepted count and
+[content checksum](#table-manifests). The future writer supplies `_period`.
+
+`prepare_inputs(plan)` yields the full set of paths keyed by logical table, the
+original plan, compressed bytes and separate download and validation times.
+Paths use generated names in a private temporary directory. Leaving the context
+removes the directory, including on a failed download, validation or consumer
+error. No warehouse transaction or audit entry is created. See the [ADV measurements](roadmap.md#adv-input-verification).
+
 ### Comparing revisions
 
 The [comparison migration](../db/migrations/20261222191249_revision_comparisons.sql)
@@ -520,7 +544,8 @@ Grains and keys are confirmed against real data when each staging model is built
 | Decision | Why | Revisit when |
 |---|---|---|
 | SeaweedFS for object storage | Apache 2.0, maintained, one light container. MinIO's free edition is in maintenance mode. | It blocks a needed S3 feature. |
-| Plain Parquet | One writer and one loader. Committed manifests will define which objects are readable together. | A query engine reads the lake directly. |
+| Plain Parquet | One writer and one loader. Committed manifests define which objects are readable together. | A query engine reads the lake directly. |
+| Validate selected Parquet files locally before the data transaction | A missing or corrupt input stops the load before row locks. COPY can read the exact files that passed validation. | The required compressed files exceed local scratch space or a single decoded table exceeds the memory budget. |
 | Retain every published Parquet and reject revision | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
 | Reconstruct from verified ZIPs in a manual job | Period-only files may belong to a later revision. Operators can control the cost of replay and distinguish it from original processing. | Historical parser versions are needed for reproducibility. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |

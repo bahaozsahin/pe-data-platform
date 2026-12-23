@@ -1,8 +1,8 @@
 # Roadmap
 
-**Phase 1 in progress.** PR 4B is complete. The [ADV deployment](#adv-schema-deployment)
-prepared 101 empty tables with period indexes and a complete audit trail. Next,
-implement checksum-driven PostgreSQL row loading in PR 4C.
+**Phase 1 in progress.** The [ADV deployment](#adv-schema-deployment) prepared
+101 empty tables. PR 4C.1 [validated the Parquet inputs](#adv-input-verification)
+for all 11 months. Next, implement period writes and physical row checks in PR 4C.2.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -88,24 +88,33 @@ when splitting a phase into PRs.
 
 ##### PR 4C — Transactional bronze loader
 
-- [ ] Serialize writers per source-period and recheck the plan under lock. Prepare
-  required Parquet files before the transaction. Verify checksums, schema and lineage.
-- [ ] Load new tables and replace only changed table-periods with `DELETE` and `COPY`.
-  Clear the affected period for removed or newly empty tables. Preserve other periods,
-  original headers and text values. Support new columns.
-- [ ] Reuse rows only when checksum versions, accepted-content hashes, compatible schemas
-  and row counts agree. Reload when checksum versions differ. A reject-only correction
-  should update the audit history with zero accepted rows rewritten.
-- [ ] Write the 4A audit records and preserve `_source_file` and `_source_version`
-  on reused rows. Distinguish an identical reissue from a no-op rerun.
-- [ ] Reconcile all tables, including reused ones, against their manifests and the period
-  total against `ops.ingestion_file.bronze_rows`. Record success in `ops.warehouse_load`
-  after reconciliation in the same transaction as the period changes.
+- [x] **4C.1** [Prepare Parquet inputs](architecture.md#parquet-input-preparation)
+  before the transaction. Validate revision keys, ordered text columns, lineage,
+  PostgreSQL compatibility, row counts and checksums. Test cleanup and skipped reads.
+- [ ] **4C.2** Write only affected table-periods in a caller-owned transaction.
+  Scope `DELETE` to replacement, clearing and removal. Stream `COPY` with quoted
+  headers and `_period`, preserving text and leaving absent columns NULL. Verify
+  counts and physical lineage before and after, including reuse. Check actual
+  deletes and copies and prove other periods remain intact.
+- [ ] **4C.3** Commit one source-period atomically. Reconcile the incoming table
+  count and accepted total against `ops.ingestion_file`, then write the parent
+  and all table audit records. Roll back on any mismatch. Confirm identical
+  reissues and reject-only changes without rewriting rows or changing their
+  physical supplier. An ordinary no-op adds no audit records.
+- [ ] **4C.4** Prepare schemas and files outside the write transaction. Serialize
+  writers per source-period, take a shared schema lock and replan under lock.
+  Release locks and prepare again if inputs change. Prevent stale loads from
+  reversing a newer revision except on explicit replay. Bound retries and
+  reconcile uncertain commits by load ID on a fresh connection.
+- [ ] **4C.5** Verify real ADV loads in isolated Dagster runs, starting with
+  January and March, then covering all 11 months. Measure preparation, transaction
+  and rerun times. Check counts, audit links and zero writes on unchanged reruns.
 
 ##### PR 4D — Integrity and recovery
 
 - [ ] Add deep verification that recomputes warehouse checksums, including reused
-  rows. Detect same-count corruption and demonstrate recovery through explicit replay.
+  rows. Detect same-count corruption and test forced repair separately from
+  ordinary replay, which can reuse rows.
 - [ ] Verify concurrent runs, failure during replacement, rollback, retry and current
   warehouse provenance after corrections and historical replays.
 
@@ -218,6 +227,33 @@ addition. A second reader queued behind the pending DDL for 1,993 ms while an
 unrelated manifest query took 2 ms. The manager timed out, retried once and
 preserved the original row with NULL in the new column. These local measurements
 cover schema preparation only. PR 4E will benchmark populated period replacements.
+
+#### ADV input verification
+
+**4C.1** — Ran the planner and input reader on January–November 2026 in isolated
+Docker. Each month used a fresh Python process and an initial plan against the
+empty warehouse. All 1,111 revision-specific files passed, including 14 with
+headers only. The accepted totals matched each archive. The 55 quarantined rows
+stayed outside the inputs.
+
+| Period | Accepted rows | Parquet bytes | Download | Validation | Preparation | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| January | 278,192 | 6,450,608 | 0.56 s | 1.66 s | 2.28 s | 190 MiB |
+| March | 1,668,449 | 33,410,295 | 0.62 s | 8.57 s | 9.24 s | 268 MiB |
+| All 11 months | 5,119,064 | 105,603,504 | 6.30 s | 27.92 s | 34.83 s | 268 MiB |
+
+Preparation measures entry into the context through availability of all files,
+including setup. It excludes process startup, planning, cleanup and database
+writes. The last row sums the times and reports the highest process peak.
+Median monthly preparation took 2.54 s. In a separate March comparison, parallel
+column decoding took 8.83 s at 812 MiB peak RSS and single-threaded decoding took
+8.94 s at 268 MiB. The reader uses the latter to limit memory use.
+
+Temporary directories disappeared after each month. Before and after checks
+matched for the lake, ingestion and manifest records, schema events and physical
+object IDs. All 101 tables and both load audit tables remained empty.
+[Synthetic tests](../tests/test_warehouse_inputs.py) cover skipped reads, invalid
+files, same-count corrections and cleanup after download and consumer failures.
 
 ### Phase 2 — Validate Form D on real archives
 
