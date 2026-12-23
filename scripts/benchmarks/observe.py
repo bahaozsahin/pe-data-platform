@@ -12,8 +12,99 @@ from psycopg import Error, errors, sql
 
 from pe_platform import storage
 
+_AUDIT = sql.SQL("""
+    WITH physical AS ({}), revision AS (
+        SELECT * FROM ops.current_warehouse_revision
+        WHERE source = %(source)s AND period = %(period)s
+    ), inventory AS (
+        SELECT * FROM ops.current_warehouse_table
+        WHERE source = %(source)s AND period = %(period)s
+    ), totals AS (
+        SELECT count(*) AS tables, coalesce(sum(verified_rows), 0) AS rows FROM inventory
+    )
+    SELECT p.*, w.load_id, w.file_name, w.version AS confirmed_version,
+           t.verified_rows, t.physical_load_id,
+           coalesce(w.tables_loaded, 0) = totals.tables
+           AND coalesce(w.rows_loaded, 0) = totals.rows
+           AND f.bronze_rows IS NOT DISTINCT FROM w.rows_loaded
+           AND f.bronze_table_count IS NOT DISTINCT FROM w.tables_loaded
+           AND m.row_count IS NOT DISTINCT FROM t.verified_rows
+           AND p.n = coalesce(t.verified_rows, 0)
+           AND p.file IS NOT DISTINCT FROM t.physical_file
+           AND p.version IS NOT DISTINCT FROM t.physical_version
+           AND (CASE WHEN p.n = 0 THEN t.physical_load_id IS NULL
+                ELSE d.rows_copied = p.n AND d.physical_load_id = t.physical_load_id END)
+           AS consistent
+    FROM physical p CROSS JOIN totals
+    LEFT JOIN revision w ON true
+    LEFT JOIN ops.ingestion_file f ON (f.source, f.file_name, f.version) =
+        (w.source, w.file_name, w.version)
+    LEFT JOIN inventory t ON t.load_id = w.load_id AND t.table_name = p.name
+    LEFT JOIN ops.bronze_table m ON (m.source, m.file_name, m.version, m.table_name) =
+        (w.source, w.file_name, w.version, p.name)
+    LEFT JOIN ops.warehouse_load_table d ON d.load_id = t.physical_load_id AND d.table_name = p.name
+""")
 
-def _query(source, tables, states):
+
+def _validate_confirmations(states, confirmations):
+    if not isinstance(confirmations, list) or not states or len(confirmations) != len(states):
+        raise ValueError("Provide one confirmation per snapshot")
+    for state, expected in zip(states, confirmations, strict=True):
+        if expected is None:
+            if any(value is not None for value in state.values()):
+                raise ValueError("Unconfirmed tables must be absent")
+            continue
+        if (
+            not isinstance(expected, dict)
+            or expected.keys() - {"file_name", "version", "load_id", "suppliers"}
+            or not all(isinstance(expected.get(k), str) for k in ("file_name", "version"))
+        ):
+            raise ValueError("Invalid confirmation")
+        suppliers = expected.get("suppliers", {})
+        if not isinstance(suppliers, dict) or any(
+            not state.get(name) or not state[name][0] for name in suppliers
+        ):
+            raise ValueError("Only populated tables can have supplier IDs")
+        for value in (expected.get("load_id", 1), *suppliers.values()):
+            if type(value) is not int or value <= 0:
+                raise ValueError("Load IDs must be positive integers")
+
+
+def _audit_index(rows, states, confirmations, reader, boundary):
+    first = rows[0]
+    load_id = first["load_id"]
+    revision = None if load_id is None else {
+        "file_name": first["file_name"], "version": first["confirmed_version"]
+    }
+    suppliers = {r["name"]: r["physical_load_id"] for r in rows}
+    if boundary:
+        reader[boundary + "_load_id"] = load_id
+        reader[boundary + "_revision"] = revision
+        reader[boundary + "_suppliers"] = suppliers
+    if any(r["mixed"] or not r["consistent"] for r in rows):
+        reader["audit_mismatches"] += 1
+        return None
+    snapshot = {
+        r["name"]: None if r["verified_rows"] is None else [r["n"], r["file"], r["version"]]
+        for r in rows
+    }
+    for index, expected in enumerate(confirmations):
+        if states[index] != snapshot:
+            continue
+        if expected is None:
+            if revision is None:
+                return index
+        elif (
+            revision and revision["file_name"] == expected["file_name"]
+            and revision["version"] == expected["version"]
+            and load_id == expected.get("load_id", load_id)
+            and expected.get("suppliers", {}).items() <= suppliers.items()
+        ):
+            return index
+    return None
+
+
+def _query(source, tables, states, confirmations):
     # One statement gives all tables the same fresh snapshot in autocommit.
     if states is not None:
         if not isinstance(states, list) or not states:
@@ -22,6 +113,8 @@ def _query(source, tables, states):
             if not isinstance(state, dict) or set(state) != set(tables):
                 raise ValueError("Each expected state must cover every table")
             for values in state.values():
+                if values is None and confirmations is not None:
+                    continue
                 if not isinstance(values, list) or len(values) != 3:
                     raise ValueError("Expected [rows, file, version] per table")
                 count, file, version = values
@@ -40,10 +133,14 @@ def _query(source, tables, states):
         """)
     else:
         query = sql.SQL("SELECT {} AS name, EXISTS(SELECT FROM {} WHERE _period = %(period)s)")
-    return sql.SQL(" UNION ALL ").join(
+    physical = sql.SQL(" UNION ALL ").join(
         query.format(sql.Literal(name), sql.Identifier("bronze", f"{source}__{name}"))
         for name in tables
     )
+    if confirmations is None:
+        return physical
+    _validate_confirmations(states, confirmations)
+    return _AUDIT.format(physical)
 
 
 def _summary(times):
@@ -57,13 +154,13 @@ def _summary(times):
 @contextmanager
 def observe(*, source, period, tables, scenario, strategy, states=None, commit=None,
             interval_ms=100, lock_ms=500, statement_ms=2000, locks=False, writer_pid=None,
-            connect=storage.warehouse):
+            connect=storage.warehouse, confirmations=None):
     """Yield a live report. The caller runs the workload on its own connection."""
     if not tables or len(set(tables)) != len(tables):
         raise ValueError("Provide distinct table names")
     if not (0 < interval_ms <= 60000 and 0 < lock_ms < statement_ms <= 60000):
         raise ValueError("Invalid interval or timeouts (milliseconds)")
-    query = _query(source, tables, states)
+    query = _query(source, tables, states, confirmations)
     reader = {
         "samples": 0, "lock_timeouts": 0, "statement_timeouts": 0, "errors": 0,
         "max_gap_ms": 0, "invalid_snapshots": 0 if states else None, "observations": Counter(),
@@ -75,6 +172,11 @@ def observe(*, source, period, tables, scenario, strategy, states=None, commit=N
         "interval_ms": interval_ms, "lock_ms": lock_ms, "statement_ms": statement_ms,
         "cluster_wal_bytes": None, "unavailable": {}, "lock_waits": [] if locks else None,
     }
+    if confirmations is not None:
+        reader["audit_mismatches"] = 0
+        for boundary in ("first", "last"):
+            for key in ("load_id", "revision", "suppliers"):
+                reader[boundary + "_" + key] = None
     stop = Event()
     times, workers = [], []
 
@@ -99,14 +201,14 @@ def observe(*, source, period, tables, scenario, strategy, states=None, commit=N
 
     last = None
 
-    def sample():
+    def sample(boundary=None):
         nonlocal last
         start = monotonic()
         if last is not None:
             reader["max_gap_ms"] = max(reader["max_gap_ms"], round((start-last)*1000, 3))
         last = start
         try:
-            rows = probe.execute(query, {"period": period}).fetchall()
+            rows = probe.execute(query, {"source": source, "period": period}).fetchall()
         except errors.LockNotAvailable:
             reader["lock_timeouts"] += 1
         except errors.QueryCanceled:
@@ -118,11 +220,15 @@ def observe(*, source, period, tables, scenario, strategy, states=None, commit=N
             times.append((monotonic()-start)*1000)
             reader["samples"] += 1
             if states:
-                snapshot = {r["name"]: [r["n"], r["file"], r["version"]] for r in rows}
-                if any(r["mixed"] for r in rows) or snapshot not in states:
+                if confirmations is not None:
+                    index = _audit_index(rows, states, confirmations, reader, boundary)
+                else:
+                    snapshot = {r["name"]: [r["n"], r["file"], r["version"]] for r in rows}
+                    valid = not any(r["mixed"] for r in rows) and snapshot in states
+                    index = states.index(snapshot) if valid else None
+                if index is None:
                     reader["invalid_snapshots"] += 1
                     return "invalid"
-                index = states.index(snapshot)
                 reader["observations"][str(index)] += 1
                 return index
 
@@ -152,7 +258,7 @@ def observe(*, source, period, tables, scenario, strategy, states=None, commit=N
         probe, wal = session("reader"), session("wal")
         monitor = session("locks") if locks else None
         if probe:
-            reader["first_state"] = sample()
+            reader["first_state"] = sample("first")
             workers.append(Thread(target=poll, args=("reader", sample)))
         if monitor:
             pids = [p for p in (probe.info.backend_pid if probe else None, writer_pid) if p]
@@ -181,7 +287,7 @@ def observe(*, source, period, tables, scenario, strategy, states=None, commit=N
             for worker in workers:
                 worker.join()
             if probe:
-                reader["last_state"] = sample()
+                reader["last_state"] = sample("last")
             reader.update(_summary(times))
 
 
@@ -192,6 +298,7 @@ if __name__ == "__main__":
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--table", dest="tables", action="append", required=True)
     parser.add_argument("--states", type=json.loads)
+    parser.add_argument("--confirmations", type=json.loads)
     parser.add_argument("--commit")
     parser.add_argument("--locks", action="store_true")
     for key in ("writer-pid", "interval-ms", "lock-ms", "statement-ms"):
