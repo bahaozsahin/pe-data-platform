@@ -27,6 +27,15 @@ class PreparedInputs:
     download_seconds: float
     validation_seconds: float
 
+    def check_inventory(self) -> None:
+        """Check the entire local file set before any destructive operation."""
+        required = {item.table_name for item in _required(self.plan)}
+        if self.files.keys() != required:
+            raise InputError("Prepared file inventory differs from the load plan")
+        for name, path in self.files.items():
+            if not path.is_file():
+                raise InputError(f"{name}: missing prepared file")
+
 
 def _required(plan: LoadPlan) -> Iterator[TableAction]:
     if plan.schema.issues:

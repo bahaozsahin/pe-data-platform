@@ -1,8 +1,8 @@
 # Roadmap
 
-**Phase 1 in progress.** The [Parquet inputs](#adv-input-verification) and
-[empty warehouse baselines](#physical-row-checks) passed verification across
-11 ADV months. Next, implement selective `DELETE` and `COPY` in PR 4C.2b.
+**Phase 1 in progress.** The [period writer and performance observer](#selective-writes-and-reader-visibility)
+passed synthetic PostgreSQL checks. Next, reconcile archive totals and commit
+data and load history together in PR 4C.3. Real ADV deployment follows in 4C.5.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -95,7 +95,8 @@ when splitting a phase into PRs.
   inside the caller's transaction. Validate the warehouse baseline and resolve
   each previous supplier. Check counts and lineage before and after each action.
   Reject stale plans, unexpected rows and mismatched suppliers.
-- [ ] **4C.2b** Verify every baseline before the first write. Scope `DELETE` to
+- [x] **4C.2b** [Write selected table-periods](architecture.md#selective-period-writes).
+  Verify every baseline before the first write. Scope `DELETE` to
   the affected period for replacement, clearing and removal. Stream `COPY` with
   quoted headers and `_period`, preserving text and leaving absent columns NULL.
   Check each result and report actual deletes, copies and duration. Test rollback,
@@ -124,17 +125,21 @@ when splitting a phase into PRs.
 
 ##### PR 4E — Performance and availability checks
 
-- [ ] Compare selective loading with full-period replacement from the same starting
+- [x] **4E.1** Add a [read-only observer](architecture.md#measuring-warehouse-writes)
+  in a separate tooling PR. Sample availability or consistent multi-table
+  snapshots. Report latency, gaps, errors, timeouts, optional lock observations
+  and cluster WAL growth as JSON. Test commit, rollback and contention.
+- [ ] **4E.2** Compare selective loading with full-period replacement from the same starting
   snapshot. Exercise initial load, unchanged rerun, identical reissue, small and large
   corrections, reject-only changes, schema evolution and replay. Record dataset size,
   hardware, commit and repeated timings.
-- [ ] Measure end-to-end duration, transaction time, rows deleted and copied, tables
+- [ ] **4E.2** Measure end-to-end duration, transaction time, rows deleted and copied, tables
   skipped, PostgreSQL write-ahead log (WAL) bytes and peak memory in an isolated stack.
-- [ ] Poll from a separate connection through commit and forced rollback. Record reader
+- [ ] **4E.2** Poll from a separate connection through commit and forced rollback. Record reader
   latency, lock waits, timeouts and errors. Verify each snapshot shows a complete old or
   new period and that rollback preserves the previous revision. Report schema changes
   separately because they can block readers.
-- [ ] Require identical analytical results to full replacement, zero bronze writes on
+- [ ] **4E.2** Require identical analytical results to full replacement, zero bronze writes on
   unchanged reruns and zero rewrites of unaffected table-periods. Report measured savings
   and regressions before setting performance thresholds.
 
@@ -271,6 +276,35 @@ measurements follow in PR 4C.5.
 populated rows against two original suppliers across repeated confirmations.
 They exercised all five actions, detected stale load IDs and individual rows
 with the wrong file, version or period, and verified caller-controlled rollback.
+
+#### Selective writes and reader visibility
+
+**4C.2b and 4E.1** — On isolated PostgreSQL 17.12, a correction changed one
+value in one of 20 synthetic tables with 5,000 rows each. Each of three fresh
+fixtures underwent a forced rollback followed by a commit of the same correction.
+Every attempt verified 100,000 rows, deleted 5,000 rows, copied 5,000 rows and
+reused 19 tables. Independent reads of all values matched the original data
+after rollback and the corrected data after commit.
+
+| Outcome | Median transaction | Median cluster WAL growth | Reader samples | Final state |
+|---|---:|---:|---:|---|
+| Forced rollback | 50.6 ms | 738,448 bytes | 22 | Original |
+| Commit | 60.9 ms | 738,400 bytes | 28 | Corrected |
+
+The observer checked the changed table and one reused table together at a
+target interval of 10 ms, with additional boundary reads. All 50 samples
+matched an allowed snapshot.
+There were no reader errors, timeouts or sampled lock waits. Timing includes
+the baseline pass, writes, verification and transaction exit. It excludes
+Parquet preparation and the future audit step. These small synthetic runs
+exercise correctness. PR 4E.2 will compare strategies on equivalent snapshots.
+
+**Observer controls.** In a separate 2,000-row fixture with deliberate pauses
+and 20 ms polling, the reader saw 32 valid snapshots on rollback and 33 on
+commit. The respective p95 latencies were 1.27 and 1.40 ms. A 402 ms idle
+window recorded zero WAL growth. Holding an exclusive table lock for about
+530 ms produced 26 lock observations and three 130 ms lock timeouts. Reads
+resumed after release.
 
 ### Phase 2 — Validate Form D on real archives
 
