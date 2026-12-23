@@ -40,3 +40,34 @@ as keywords with underscores, pass `tables` as a list and omit `seconds`.
   difference in PostgreSQL WAL insertion positions across it. Other sessions
   and maintenance can contribute. Record an idle run and avoid concurrent
   workloads when comparing strategies. Keep raw reports local.
+
+## Check warehouse confirmations
+
+Add `--confirmations` alongside `--states`, or pass both lists to `observe`.
+Each pair describes one permitted physical and audited snapshot. In this
+example the new archive B confirms two rows still supplied by load 17 of A.
+
+```bash
+--table issuer \
+--states '[{"issuer":[2,"jan.zip","A"]},{"issuer":[2,"jan.zip","A"]}]' \
+--confirmations '[{"file_name":"jan.zip","version":"A","load_id":17},
+                  {"file_name":"jan.zip","version":"B","suppliers":{"issuer":17}}]'
+```
+
+- A null confirmation means the period has no committed load. Set each table
+  to null for that state. A null table also represents a removal in a confirmed
+  revision. Its physical table must exist and contain zero rows for this period.
+  A confirmed header-only table uses `[0,null,null]`.
+- Omit `load_id` for a future commit. For a replay of the same archive, list
+  the exact current load ID first and the unpinned revision second. The first
+  matching pair wins. Use `suppliers` to pin original load IDs for populated
+  tables. For rollback, allow only the original confirmation and state.
+- Each sample checks selected physical counts and lineage, current table
+  audits and original writers in one statement. It reconciles period-wide
+  audit totals against the confirmed archive even when sampling a subset.
+  `audit_mismatches` counts evidence conflicts. `invalid_snapshots` also counts
+  internally consistent states outside the permitted pairs.
+- Check `first_load_id`, `first_revision`, `first_suppliers` and their `last_`
+  counterparts alongside the state indices. Null boundary indices indicate
+  unavailable probes. A successful unconfirmed sample has a state index and
+  a null load ID. Supplier maps contain load IDs only.
