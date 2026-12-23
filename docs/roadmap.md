@@ -1,7 +1,8 @@
 # Roadmap
 
 **Phase 1 in progress.** The read-only planner estimates table-period writes and
-checks schema compatibility. Next, apply and audit safe additions in PR 4B.3.
+checks schema compatibility. The internal executor commits verified changes per
+table. Next, add locking, recovery and a manual preparation job in PR 4B.3b.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -72,10 +73,16 @@ when splitting a phase into PRs.
   and compare it with established schema history and incoming manifests, including
   data no-ops. Validate quoted identifiers, byte limits, collisions, column compatibility
   and index definitions. Extend the dry run with planned additions and blocking drift.
-- [ ] **4B.3** Reject blocked plans. Create tables, nullable text columns and period
-  indexes using quoted identifiers. Recheck under a schema lock, bound waits and
-  retries, and write 4B.2a events in each DDL transaction.
-  Verify preparation and a no-op rerun across the real ADV schemas.
+- [x] **4B.3a** [Execute and audit DDL per physical table](architecture.md#bronze-schema-execution).
+  Replan on the caller's connection, reject blocked plans, quote identifiers and
+  verify tables, nullable text additions and period indexes before committing.
+  Test independent rollback, safe reruns and preservation of existing rows.
+- [ ] **4B.3b** Acquire the bronze schema advisory lock before taking a fresh
+  snapshot. Pin the revision across retries, bound attempts, reconcile uncertain
+  commits and verify the final catalog. Test competing managers and reader impact.
+- [ ] **4B.3b** Add a manual Dagster preparation job with dry run enabled by default.
+  Supply the real run ID, report changes, retries and timing, and verify preparation
+  and an unchanged rerun across all 11 ADV months in isolation.
 
 ##### PR 4C — Transactional bronze loader
 
@@ -163,6 +170,12 @@ used nine database statements including transaction setup. Local planning took
 29.6–45.1 ms per month across two passes with empty bronze. Operations and lake
 checks matched before and after. [Planner tests](../tests/test_warehouse_planner.py)
 detected a dropped column and index during both a data no-op and a removal on replay.
+
+**4B.3a** — [Postgres tests](../tests/test_warehouse_prepare.py) forced failures in
+DDL, audit insertion and physical verification on the second of three tables.
+A separate session saw only the first table's two events. A rerun committed the
+remaining four events. Adding columns preserved an existing row and replaying
+the older headers produced no extra events.
 
 ### Phase 2 — Validate Form D on real archives
 

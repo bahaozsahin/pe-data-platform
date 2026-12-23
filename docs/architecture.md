@@ -65,7 +65,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.revision_history` | view | One row per download with its predecessor, change counts and lake and warehouse state. |
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
-| ops | `ops.warehouse_schema_change` | Bronze schema manager *planned* | One committed table, column or index creation per managed object, linked to the manifest that required it. |
+| ops | `ops.warehouse_schema_change` | [Internal schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
 | bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | All `text`, quoted source headers, `_source_file`, `_source_version`, `_period`. Replace changed table-periods with `DELETE` and `COPY` in one period transaction. New columns are nullable `text`. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
@@ -92,7 +92,7 @@ changes with new files. See the [migration commands](../README.md#warehouse-migr
 
 The [schema audit migration](../db/migrations/20261222203019_warehouse_schema_change.sql)
 creates an empty, append-only ledger for source-driven changes. dbmate manages the
-ledger itself. The planned schema manager will write each event in the same transaction
+ledger itself. The schema executor writes each event in the same transaction
 as its DDL. A failure rolls both back. Schema preparation can succeed before a data
 load fails, so the ledger has no dependency on `ops.warehouse_load`.
 
@@ -235,7 +235,7 @@ Postgres system columns. Measure UTF-8 bytes against `max_identifier_length`. On
 generated index names may be shortened. If `{table}_period_ix` exceeds the limit,
 shorten the table prefix at a character boundary and append an underscore, the first
 16 hex characters of the full physical name's SHA-256 and `_period_ix`. Check the
-result for collisions. The executor must quote each identifier separately.
+result for collisions. The executor quotes each identifier separately.
 
 For each table in name order, propose creation with all headers in manifest order
 or additions in incoming order, followed by any new index. Keep omitted columns
@@ -245,8 +245,40 @@ needs inspection for period deletion but receives no additions. Never infer rena
 Missing established objects, untracked objects on a target table, incompatible
 definitions and name conflicts block the entire plan. Report all issues with
 expected and actual state and available change IDs. Withhold schema actions, even
-if another table would be safe. Data estimates remain informational. The future
-executor must reject blocked plans and recheck under the schema lock before DDL.
+if another table would be safe. Data estimates remain informational.
+
+### Bronze schema execution
+
+The [internal executor](../src/pe_platform/warehouse/prepare.py) takes an idle
+warehouse connection, source, period, run ID and optional replay revision. It
+rebuilds the entire plan in a fresh read-only snapshot on that session and pins
+the selected filename and version for this attempt. A blocked plan fails before
+any DDL. A ready plan returns no event IDs and writes nothing.
+
+Each physical table gets its own top-level transaction. An outer transaction
+would turn these boundaries into savepoints and keep earlier tables locked.
+The executor rejects that case. Each table transaction follows these steps.
+
+1. Set local limits of two seconds per lock wait and 30 seconds per statement.
+   Read the pinned manifest even when the data outcome is `noop`.
+2. Build the [quoted DDL and audit definition](../src/pe_platform/warehouse/ddl.py)
+   together. Only table creation, nullable text additions and regular period
+   index creation are supported. Unexpected conflicts fail the transaction.
+3. Execute each statement and insert its event with the supplied run ID and
+   elapsed DDL time in milliseconds, including lock waits. Postgres sets the
+   event timestamp. The audit insert and verification time are excluded.
+4. Read back the table, index and history on the same connection. The schema
+   planner must report `ready`. A newly created table must also match the exact
+   header and lineage order recorded at creation. Then commit and collect its IDs.
+
+Failure rolls back all changes and events for that table and stops the attempt.
+Earlier commits remain visible. Replanning skips those objects. This boundary
+applies only to schema preparation. Data replacement remains a separate
+source-period transaction in PR 4C.
+
+PR 4B.3b will acquire the schema advisory lock before planning, handle retries
+and uncertain commits, and expose a manual Dagster job. Until then there is no
+operational write command. The preview remains read-only.
 
 ### Comparing revisions
 
@@ -437,6 +469,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
 | dbmate for reviewed DDL, separate ledger for source-driven additions | Track infrastructure versions in Git and trace generated bronze objects to the triggering delivery even if the load fails. | Upstream evolution requires destructive changes. |
 | Check additive changes against committed history and the live catalog on every preview | Detect missing or untracked objects even when data checksums agree. Preserve columns for older periods and replays. | An explicit, audited repair or adoption process is introduced. |
+| Commit DDL, audit events and verification per physical table | Release locks as each table finishes and resume from committed evidence. Regular index creation shares the transaction. | Index builds on populated tables cause unacceptable write delays. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
@@ -448,7 +481,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Implement [schema preparation, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
+1. Add [schema locking and recovery, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
