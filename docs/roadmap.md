@@ -1,8 +1,8 @@
 # Roadmap
 
-**Phase 1 in progress.** The [ADV deployment](#adv-schema-deployment) prepared
-101 empty tables. PR 4C.1 [validated the Parquet inputs](#adv-input-verification)
-for all 11 months. Next, implement period writes and physical row checks in PR 4C.2.
+**Phase 1 in progress.** The [Parquet inputs](#adv-input-verification) and
+[empty warehouse baselines](#physical-row-checks) passed verification across
+11 ADV months. Next, implement selective `DELETE` and `COPY` in PR 4C.2b.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -91,11 +91,15 @@ when splitting a phase into PRs.
 - [x] **4C.1** [Prepare Parquet inputs](architecture.md#parquet-input-preparation)
   before the transaction. Validate revision keys, ordered text columns, lineage,
   PostgreSQL compatibility, row counts and checksums. Test cleanup and skipped reads.
-- [ ] **4C.2** Write only affected table-periods in a caller-owned transaction.
-  Scope `DELETE` to replacement, clearing and removal. Stream `COPY` with quoted
-  headers and `_period`, preserving text and leaving absent columns NULL. Verify
-  counts and physical lineage before and after, including reuse. Check actual
-  deletes and copies and prove other periods remain intact.
+- [x] **4C.2a** [Reconcile physical rows](architecture.md#physical-row-reconciliation)
+  inside the caller's transaction. Validate the warehouse baseline and resolve
+  each previous supplier. Check counts and lineage before and after each action.
+  Reject stale plans, unexpected rows and mismatched suppliers.
+- [ ] **4C.2b** Verify every baseline before the first write. Scope `DELETE` to
+  the affected period for replacement, clearing and removal. Stream `COPY` with
+  quoted headers and `_period`, preserving text and leaving absent columns NULL.
+  Check each result and report actual deletes, copies and duration. Test rollback,
+  reader visibility, unchanged reuse and preservation of other periods.
 - [ ] **4C.3** Commit one source-period atomically. Reconcile the incoming table
   count and accepted total against `ops.ingestion_file`, then write the parent
   and all table audit records. Roll back on any mismatch. Confirm identical
@@ -254,6 +258,19 @@ matched for the lake, ingestion and manifest records, schema events and physical
 object IDs. All 101 tables and both load audit tables remained empty.
 [Synthetic tests](../tests/test_warehouse_inputs.py) cover skipped reads, invalid
 files, same-count corrections and cleanup after download and consumer failures.
+
+#### Physical row checks
+
+**4C.2a** — In read-only transactions against the isolated ADV warehouse,
+all 1,111 table-periods across January–November 2026 had the expected initial
+count of zero and no previous supplier. Median baseline verification took
+31.2 ms per month for 101 empty tables, excluding planning. Populated ADV
+measurements follow in PR 4C.5.
+
+[Disposable PostgreSQL tests](../tests/test_warehouse_reconcile.py) checked
+populated rows against two original suppliers across repeated confirmations.
+They exercised all five actions, detected stale load IDs and individual rows
+with the wrong file, version or period, and verified caller-controlled rollback.
 
 ### Phase 2 — Validate Form D on real archives
 

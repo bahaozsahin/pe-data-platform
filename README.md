@@ -250,7 +250,9 @@ WHERE d.change_type <> 'unchanged';
 
 The [table audit](docs/architecture.md#table-load-audit-and-physical-provenance)
 distinguishes the archive that confirmed each table from the one that supplied its
-rows. These queries return no rows until the Postgres loader records a successful load.
+rows. [Physical row reconciliation](docs/architecture.md#physical-row-reconciliation)
+checks counts and lineage against the original supplier. These queries return no rows
+until the Postgres loader records a successful load.
 
 ```sql
 SELECT source, period, table_name, action, action_reason, verified_rows,
