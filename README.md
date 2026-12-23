@@ -14,7 +14,7 @@ flowchart LR
         pgb --> stg["staging (dbt)"] --> marts["marts (dbt)"]
     end
     bronze -->|manifest| ops
-    bronze -. row loading planned .-> pgb
+    bronze -. audited loads planned .-> pgb
     marts --> bi["Superset"]
 
     classDef planned stroke-dasharray: 5 5
@@ -25,8 +25,10 @@ Dagster orchestrates ingestion and schema preparation. In an isolated deployment
 11 months of Form ADV manifests produced **101 empty tables, 101 period indexes
 and 202 audit events**. The [complete rerun](docs/roadmap.md#adv-schema-deployment)
 left every object unchanged. The [Parquet input reader](docs/roadmap.md#adv-input-verification)
-validated 5,119,064 accepted rows across 1,111 files. PostgreSQL row loading and
-the dashed layers are planned.
+validated 5,119,064 accepted rows across 1,111 files. In a separate
+[synthetic PostgreSQL check](docs/roadmap.md#selective-writes-and-reader-visibility),
+the writer replaced one table-period and reused 19. Audited loads and the dashed
+layers are planned.
 
 ## Run
 

@@ -41,7 +41,7 @@ flowchart LR
     raw -.-> rejects
     bronze -->|manifest| ops
     ops -->|manual schema preparation| pgb
-    bronze -. row loading planned .-> pgb
+    bronze -. audited loads planned .-> pgb
     pgb --> stg --> marts --> bi
 
     classDef planned stroke-dasharray: 5 5
@@ -69,7 +69,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
-| bronze (Postgres) | `bronze.{source}__{table}` | [Manual schema job](#manual-schema-preparation) | Nullable text headers, required text lineage and a period index. The planned `pg_bronze_form_*` assets will replace changed table-periods with `DELETE` and `COPY` in one period transaction. |
+| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Audited loads and the `pg_bronze_form_*` assets are planned. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -354,7 +354,7 @@ a bucket, lists objects or falls back to a period-only key.
 Validate one table at a time. Require the exact ordered text headers followed by
 `_source_file` and `_source_version`. Check both values on every row, reject NUL
 characters that PostgreSQL text cannot store, and verify the accepted count and
-[content checksum](#table-manifests). The future writer supplies `_period`.
+[content checksum](#table-manifests). The writer supplies `_period`.
 
 `prepare_inputs(plan)` yields the full set of paths keyed by logical table, the
 original plan, compressed bytes and separate download and validation times.
@@ -388,6 +388,42 @@ Cleared, removed and header-only results must be empty. A physical mismatch
 reports the source, period, table, stage and counts without exposing filing values.
 The caller must roll back on failure. Changes to other values that preserve counts
 and lineage require the deeper checksum verification planned in PR 4D.
+
+### Selective period writes
+
+Call [`write_period(conn, prepared)`](../src/pe_platform/warehouse/writer.py)
+inside the prepared files' lifetime and an active transaction. Check the exact
+file inventory, including header-only files, then verify every baseline before
+the first write. Execute actions in plan order. Delete existing rows only for
+`replace`, `clear` and `remove`, with a bound `_period` predicate. Require the
+affected count to match the verified baseline.
+
+For populated inserts and replacements, stream single-threaded Parquet batches
+of up to 4,096 rows through psycopg `COPY FROM STDIN` and `write_row()`. Quote
+the ordered manifest headers and lineage identifiers explicitly. Append the
+period to each row. Retained columns absent from this revision receive NULL.
+Require agreement between expected, submitted and server-reported COPY counts.
+
+Check the resulting rows after each action, including reuse. Return the baseline,
+actual deletes and copies, verified rows and elapsed milliseconds per table.
+Timing includes the final check and excludes the initial baseline pass. The
+writer never commits. Its results are pending until the caller records the
+period audit and commits together in PR 4C.3. Any failure requires rollback.
+
+### Measuring warehouse writes
+
+The separate PR 4E.1 observer uses read-only connections independent of the
+writer. A lightweight query measures availability. For consistency checks,
+one statement per sample compares counts and physical suppliers across selected
+tables against allowed snapshots. Include the original supplier on reuse and
+check the final state after commit or rollback. Report latency percentiles with
+sample counts, gaps, timeouts, errors and optional lock observations. Short
+waits can fall between samples.
+
+Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
+around the workload. Background activity can contribute bytes and rolled-back
+writes still generate WAL. Record an idle window separately. See the
+[isolated measurements](roadmap.md#selective-writes-and-reader-visibility).
 
 ### Comparing revisions
 
@@ -574,6 +610,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | SeaweedFS for object storage | Apache 2.0, maintained, one light container. MinIO's free edition is in maintenance mode. | It blocks a needed S3 feature. |
 | Plain Parquet | One writer and one loader. Committed manifests define which objects are readable together. | A query engine reads the lake directly. |
 | Validate selected Parquet files locally before the data transaction | A missing or corrupt input stops the load before row locks. COPY can read the exact files that passed validation. | The required compressed files exceed local scratch space or a single decoded table exceeds the memory budget. |
+| Replace changed table-periods with scoped DELETE and streaming COPY | Preserve duplicates and source text without assuming a business key. Reuse other tables without rewriting their lineage. | Measured costs of large corrections justify a finer grain with verified keys. |
 | Retain every published Parquet and reject revision | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
 | Reconstruct from verified ZIPs in a manual job | Period-only files may belong to a later revision. Operators can control the cost of replay and distinguish it from original processing. | Historical parser versions are needed for reproducibility. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
