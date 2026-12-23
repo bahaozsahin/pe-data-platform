@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from typing import Literal
 
+from psycopg.pq import TransactionStatus
+
 from pe_platform import storage
 from pe_platform.warehouse.catalog import inspect_catalog
 from pe_platform.warehouse.schema import SchemaPlan, plan_schema
@@ -145,6 +147,14 @@ def _table_action(row: dict) -> TableAction:
 def dry_run(source: str, period: str, *, replay: Revision | None = None) -> LoadPlan:
     """Preview the latest published archive or an explicit replay in one snapshot."""
     with storage.warehouse() as conn:
+        return plan_load(conn, source, period, replay=replay)
+
+
+def plan_load(conn, source: str, period: str, *, replay: Revision | None = None) -> LoadPlan:
+    """Take a fresh snapshot on the caller's session, leaving it idle for table commits."""
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise PlanningError("Planning requires an idle connection")
+    with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         if replay is None:
             target = conn.execute(

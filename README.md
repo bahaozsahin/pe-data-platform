@@ -111,7 +111,9 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
 
 Use `ops.schema_migrations` for reviewed dbmate migrations. The separate
 [bronze schema audit](docs/architecture.md#bronze-schema-audit) records source-driven
-additions. This query will return rows once the schema manager ships in PR 4B.3.
+additions. The [transactional executor](docs/architecture.md#bronze-schema-execution)
+is internal. The manual preparation job is planned for PR 4B.3b. Running a preview
+leaves this ledger unchanged.
 
 ```sql
 SELECT c.applied_at, c.change_type, c.physical_table_name, c.object_name,

@@ -33,7 +33,6 @@ _HISTORY = """
            change_id, change_type, object_name
     FROM ops.warehouse_schema_change c JOIN ops.bronze_table m
         USING (source, file_name, version, table_name)
-    ORDER BY change_id NULLS FIRST
 """
 
 _COLUMNS = """
@@ -62,19 +61,29 @@ _INDEXES = """
 """
 
 
-def inspect_catalog(conn) -> Catalog:
+def inspect_catalog(conn, *, table: str | None = None) -> Catalog:
+    """Read all targets for planning or just one table for verification under its DDL lock."""
     settings = conn.execute("SHOW max_identifier_length").fetchone()
     catalog = Catalog(int(settings["max_identifier_length"]))
-    for row in conn.execute("""
+    relations = """
         SELECT relname, relkind FROM pg_catalog.pg_class
         WHERE relnamespace = 'bronze'::regnamespace
-    """):
+    """
+    columns, indexes, history = _COLUMNS, _INDEXES, _HISTORY
+    params = ()
+    if table is not None:
+        params = (table,)
+        relations += " AND relname = %s"
+        columns += " AND r.relname = %s"
+        indexes += " AND t.relname = %s"
+        history = "SELECT * FROM (" + _HISTORY + ") h WHERE source || '__' || table_name = %s"
+    for row in conn.execute(relations, params):
         catalog.relations[row["relname"]] = row["relkind"]
-    for row in conn.execute(_COLUMNS):
+    for row in conn.execute(columns + " ORDER BY r.relname, a.attnum", params):
         catalog.columns.setdefault(row["relname"], {})[row["attname"]] = row["definition"]
-    for row in conn.execute(_INDEXES):
+    for row in conn.execute(indexes, params):
         catalog.indexes.setdefault(row["relname"], {})[row["name"]] = row["compatible"]
-    for row in conn.execute(_HISTORY):
+    for row in conn.execute(history + " ORDER BY change_id NULLS FIRST", params):
         source, name = row["source"], row["table_name"]
         table = f"{source}__{name}"
         catalog.owners.setdefault(table, set()).add((source, name))
