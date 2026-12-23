@@ -1,14 +1,14 @@
 """Published revisions and audit evidence in the disposable warehouse."""
 
 
-def publish(connect, source, version, tables):
+def publish(connect, source, version, tables, *, period="01"):
     with connect() as conn:
         conn.execute("""
             INSERT INTO ops.ingestion_file
                 (source,file_name,version,period,raw_key,sha256,size_bytes,downloaded_at,
                  bronze_at,bronze_table_count,bronze_rows,rejected_rows)
-            VALUES (%s,'jan',%s,'01','raw','zip',1,clock_timestamp(),now(),%s,0,0)
-        """, (source, version, len(tables)))
+            VALUES (%s,'jan',%s,%s,'raw','zip',1,clock_timestamp(),now(),%s,0,0)
+        """, (source, version, period, len(tables)))
         for name, headers in tables.items():
             conn.execute("""
                 INSERT INTO ops.bronze_table

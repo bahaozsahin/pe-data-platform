@@ -28,10 +28,10 @@ flowchart LR
         rejects["rejects/<br>malformed rows"]
     end
     subgraph pg["Postgres · database warehouse"]
-        pgb["bronze.*<br>lake bronze as tables, text"]
+        pgb["bronze.*<br>text columns and period indexes"]
         stg["staging.*<br>typed, cleaned (dbt)"]
         marts["marts.*<br>dimensional model (dbt)"]
-        ops["ops.*<br>ingestion state"]
+        ops["ops.*<br>manifests and audit history"]
     end
     bi["Superset"]
 
@@ -39,13 +39,16 @@ flowchart LR
     fd --> raw
     raw --> bronze
     raw -.-> rejects
-    bronze --> pgb --> stg --> marts --> bi
+    bronze -->|manifest| ops
+    ops -->|manual schema preparation| pgb
+    bronze -. row loading planned .-> pgb
+    pgb --> stg --> marts --> bi
 
     classDef planned stroke-dasharray: 5 5
-    class pgb,stg,marts planned
+    class stg,marts planned
 ```
 
-Dashed boxes are *planned*. Dagster orchestrates every step and records each one in `ops.*`.
+Dashed boxes are *planned*. Dagster records runs and Postgres records committed changes.
 dbt runs inside Dagster through `dagster-dbt` (*planned*).
 
 ## Layers and contracts
@@ -65,8 +68,8 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.revision_history` | view | One row per download with its predecessor, change counts and lake and warehouse state. |
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
-| ops | `ops.warehouse_schema_change` | [Internal schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
-| bronze (Postgres) *planned* | `bronze.{source}__{table}` | `pg_bronze_form_*` assets | All `text`, quoted source headers, `_source_file`, `_source_version`, `_period`. Replace changed table-periods with `DELETE` and `COPY` in one period transaction. New columns are nullable `text`. |
+| ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
+| bronze (Postgres) | `bronze.{source}__{table}` | [Manual schema job](#manual-schema-preparation) | Nullable text headers, required text lineage and a period index. The planned `pg_bronze_form_*` assets will replace changed table-periods with `DELETE` and `COPY` in one period transaction. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -123,7 +126,8 @@ Use a forward migration for corrections. Downgrading would discard audit history
 ## Revision history
 
 The [audit migration](../db/migrations/20261220200506_warehouse_revision_audit.sql)
-creates the `bronze` and `staging` schemas. Their tables are still planned. The
+creates the `bronze` and `staging` schemas. The schema job creates bronze tables
+from published manifests. Staging tables are still planned. The
 `warehouse` role owns both schemas. BI access remains limited to `marts`.
 
 **Archive identity.** The normalized version still determines the raw path. Store
@@ -310,7 +314,28 @@ check those IDs against the run ID, source, filename and version.
 Success requires the pinned schema plan to be `ready` with no outstanding actions.
 Read committed event IDs, change counts and DDL duration from the ledger across
 all attempts. Report attempts, lock conflicts, scheduled backoff, recovered commits
-and elapsed time separately. The manual Dagster entry point is planned for PR 4B.3b.2.
+and elapsed time separately.
+
+### Manual schema preparation
+
+The unscheduled [Dagster job](../src/pe_platform/assets/schema_prepare.py)
+`warehouse_schema_prepare_job` runs one operation, `prepare_bronze_schema`. Require
+one source and period, monthly for ADV and quarterly for Form D. Select a published
+revision by filename and version together or resolve the latest at launch.
+[Preview and apply](../README.md#prepare-postgresql-bronze-schemas) are separate
+runs. Pin both fields to apply the revision observed in a preview.
+
+The default preview calls the read-only planner. A blocked schema fails the step
+with issue metadata. Apply passes the Dagster run ID to the manager exactly once.
+The manager owns the retry budget. Output metadata distinguishes proposed counts
+from committed events, elapsed time, contention and recovery. Failures retain
+the run ID for audit investigation. The job has no schedule, sensor, lake access
+or row-loading side effects.
+
+The [isolated ADV deployment](roadmap.md#adv-schema-deployment) verified 101
+table transactions and 202 linked events. Manager time was 746 ms for initial
+preparation and a median of 61 ms per month on the 11-month second pass, which
+required no DDL. A schema `noop` can coexist with an `initial` data load.
 
 ### Comparing revisions
 
@@ -503,6 +528,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Check additive changes against committed history and the live catalog on every preview | Detect missing or untracked objects even when data checksums agree. Preserve columns for older periods and replays. | An explicit, audited repair or adoption process is introduced. |
 | Commit DDL, audit events and verification per physical table | Release locks as each table finishes and resume from committed evidence. Regular index creation shares the transaction. | Index builds on populated tables cause unacceptable write delays. |
 | Serialize schema managers on one session lock | Keep coordination across table commits and reconcile uncertain outcomes before another write. | Independent sources experience sustained schema contention. |
+| Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
@@ -514,7 +540,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Add the [manual schema job, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
+1. Implement [transactional row loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
