@@ -13,9 +13,10 @@ def connect(monkeypatch):
     if not os.getenv("PUBLICATION_TEST_HOST"):
         pytest.skip("needs publication_test")
 
-    def connect():
+    def connect(*, connect_timeout=None):
         return psycopg.connect(
             dbname="publication_test",
+            connect_timeout=connect_timeout,
             host=os.environ["PUBLICATION_TEST_HOST"],
             user="warehouse",
             password=os.environ["WAREHOUSE_PASSWORD"],

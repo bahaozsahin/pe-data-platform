@@ -28,10 +28,11 @@ def s3():
     return client
 
 
-def warehouse():
+def warehouse(*, connect_timeout: int | None = None):
     return psycopg.connect(
         host=os.environ.get("WAREHOUSE_HOST", "postgres"),
         dbname="warehouse",
+        connect_timeout=connect_timeout,
         user="warehouse",
         password=os.environ["WAREHOUSE_PASSWORD"],
         row_factory=dict_row,

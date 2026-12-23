@@ -1,8 +1,8 @@
 # Roadmap
 
 **Phase 1 in progress.** The read-only planner estimates table-period writes and
-checks schema compatibility. The internal executor commits verified changes per
-table. Next, add locking, recovery and a manual preparation job in PR 4B.3b.
+checks schema compatibility. The internal schema manager handles locking and
+recovery. Next, expose manual preparation and verify real ADV schemas in PR 4B.3b.2.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -77,12 +77,13 @@ when splitting a phase into PRs.
   Replan on the caller's connection, reject blocked plans, quote identifiers and
   verify tables, nullable text additions and period indexes before committing.
   Test independent rollback, safe reruns and preservation of existing rows.
-- [ ] **4B.3b** Acquire the bronze schema advisory lock before taking a fresh
-  snapshot. Pin the revision across retries, bound attempts, reconcile uncertain
-  commits and verify the final catalog. Test competing managers and reader impact.
-- [ ] **4B.3b** Add a manual Dagster preparation job with dry run enabled by default.
-  Supply the real run ID, report changes, retries and timing, and verify preparation
-  and an unchanged rerun across all 11 ADV months in isolation.
+- [x] **4B.3b.1** [Serialize schema managers and reconcile interrupted commits](architecture.md#schema-locking-and-recovery).
+  Pin the revision across bounded retries, verify the final catalog under lock
+  and count committed changes from the audit ledger.
+- [ ] **4B.3b.2** Add a manual Dagster job for one source-period with dry run enabled
+  by default and optional historical replay. Pass the real run ID and report changes,
+  retries and timing. Use the manager's retry budget. Verify preparation, reader
+  impact and an unchanged rerun across all 11 ADV months in isolation.
 
 ##### PR 4C — Transactional bronze loader
 
@@ -176,6 +177,11 @@ DDL, audit insertion and physical verification on the second of three tables.
 A separate session saw only the first table's two events. A rerun committed the
 remaining four events. Adding columns preserved an existing row and replaying
 the older headers produced no extra events.
+
+**4B.3b.1** — [Manager tests](../tests/test_warehouse_manager.py) exercised competing
+sessions across table commits, a reader holding up DDL and a newer revision arriving
+during backoff. Injected failures immediately before and after real Postgres commits
+verified recovery, attribution across runs and the final read-only check.
 
 ### Phase 2 — Validate Form D on real archives
 

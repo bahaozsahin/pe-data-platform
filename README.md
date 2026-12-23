@@ -111,9 +111,9 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
 
 Use `ops.schema_migrations` for reviewed dbmate migrations. The separate
 [bronze schema audit](docs/architecture.md#bronze-schema-audit) records source-driven
-additions. The [transactional executor](docs/architecture.md#bronze-schema-execution)
-is internal. The manual preparation job is planned for PR 4B.3b. Running a preview
-leaves this ledger unchanged.
+additions. The [schema manager](docs/architecture.md#schema-locking-and-recovery)
+checks this ledger after interrupted commits. It remains internal until the manual
+Dagster job in PR 4B.3b.2. Previews take no schema advisory lock and write no events.
 
 ```sql
 SELECT c.applied_at, c.change_type, c.physical_table_name, c.object_name,
