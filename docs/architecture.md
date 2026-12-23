@@ -276,9 +276,41 @@ Earlier commits remain visible. Replanning skips those objects. This boundary
 applies only to schema preparation. Data replacement remains a separate
 source-period transaction in PR 4C.
 
-PR 4B.3b will acquire the schema advisory lock before planning, handle retries
-and uncertain commits, and expose a manual Dagster job. Until then there is no
-operational write command. The preview remains read-only.
+### Schema locking and recovery
+
+The [schema manager](../src/pe_platform/warehouse/manager.py) pins the requested
+revision or resolves the latest published filename and version once before lock
+acquisition. A newer publication during backoff cannot redirect the run. An
+explicit replay is identified separately in the result.
+
+Each attempt opens a dedicated autocommit connection and tries the session advisory
+lock `warehouse:bronze:schema` without waiting. All managed tables and indexes share
+one namespace. The lock spans the executor's fresh planning snapshot, independent
+table commits and final catalog check. Closing the connection releases it before
+backoff. Previews and ordinary readers do not acquire this lock. PostgreSQL still
+takes physical locks for DDL, and manual changes can bypass advisory locking.
+
+Allow three execution attempts total. Retry contention, deadlocks, serialization
+failures and transient connection errors. Wait one second then two seconds, each
+with up to 500 ms of jitter. Connection setup has a five-second timeout. Each
+session limits lock waits to two seconds and statements to 30 seconds. Cancellation,
+statement timeout, drift, permission and constraint errors stop execution.
+
+Immediately before committing a table, keep its returned event IDs pending until
+Postgres acknowledges the commit. After a disconnect, reacquire the lock and
+check those IDs against the run ID, source, filename and version.
+
+| Evidence | Recovery |
+|---|---|
+| All pending IDs present | Count the recovered commit and verify the physical catalog. |
+| None present | Replan from current history. Skip compatible work committed by another run. |
+| Partial transaction, missing confirmed IDs or physical drift | Stop for investigation. |
+| Last execution attempt ends with pending IDs | Allow one fresh read-only reconciliation session. Fail explicitly if the outcome cannot be established. |
+
+Success requires the pinned schema plan to be `ready` with no outstanding actions.
+Read committed event IDs, change counts and DDL duration from the ledger across
+all attempts. Report attempts, lock conflicts, scheduled backoff, recovered commits
+and elapsed time separately. The manual Dagster entry point is planned for PR 4B.3b.2.
 
 ### Comparing revisions
 
@@ -470,6 +502,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | dbmate for reviewed DDL, separate ledger for source-driven additions | Track infrastructure versions in Git and trace generated bronze objects to the triggering delivery even if the load fails. | Upstream evolution requires destructive changes. |
 | Check additive changes against committed history and the live catalog on every preview | Detect missing or untracked objects even when data checksums agree. Preserve columns for older periods and replays. | An explicit, audited repair or adoption process is introduced. |
 | Commit DDL, audit events and verification per physical table | Release locks as each table finishes and resume from committed evidence. Regular index creation shares the transaction. | Index builds on populated tables cause unacceptable write delays. |
+| Serialize schema managers on one session lock | Keep coordination across table commits and reconcile uncertain outcomes before another write. | Independent sources experience sustained schema contention. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
@@ -481,7 +514,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Add [schema locking and recovery, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
+1. Add the [manual schema job, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.

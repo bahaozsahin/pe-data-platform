@@ -150,6 +150,16 @@ def dry_run(source: str, period: str, *, replay: Revision | None = None) -> Load
         return plan_load(conn, source, period, replay=replay)
 
 
+def latest_revision(conn, source: str, period: str) -> Revision:
+    target = conn.execute(
+        "SELECT file_name, version FROM ops.current_bronze_revision WHERE source=%s AND period=%s",
+        (source, period),
+    ).fetchone()
+    if not target:
+        raise PlanningError(f"inventory_unavailable: no published target for {source}/{period}")
+    return Revision(**target)
+
+
 def plan_load(conn, source: str, period: str, *, replay: Revision | None = None) -> LoadPlan:
     """Take a fresh snapshot on the caller's session, leaving it idle for table commits."""
     if conn.info.transaction_status != TransactionStatus.IDLE:
@@ -157,19 +167,16 @@ def plan_load(conn, source: str, period: str, *, replay: Revision | None = None)
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         if replay is None:
-            target = conn.execute(
-                "SELECT * FROM ops.current_bronze_revision WHERE source=%s AND period=%s",
-                (source, period),
-            ).fetchone()
+            incoming = latest_revision(conn, source, period)
         else:
             target = conn.execute(
                 """SELECT * FROM ops.ingestion_file WHERE source=%s AND period=%s
                    AND file_name=%s AND version=%s AND bronze_table_count IS NOT NULL""",
                 (source, period, replay.file_name, replay.version),
             ).fetchone()
-        if not target:
-            raise PlanningError(f"inventory_unavailable: no published target for {source}/{period}")
-        incoming = Revision(target["file_name"], target["version"])
+            if not target:
+                raise PlanningError(f"inventory_unavailable: no published target for {source}/{period}")
+            incoming = replay
         loaded = conn.execute(
             "SELECT * FROM ops.current_warehouse_revision WHERE source=%s AND period=%s",
             (source, period),

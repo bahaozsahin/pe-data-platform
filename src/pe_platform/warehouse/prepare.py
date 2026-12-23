@@ -1,4 +1,5 @@
 """Internal transaction boundary for bronze DDL. The caller owns the schema session."""
+from dataclasses import dataclass, field
 from itertools import groupby
 from operator import attrgetter
 from time import monotonic_ns
@@ -31,12 +32,23 @@ def _apply(conn, source: str, revision: Revision, action: SchemaAction, run_id: 
     return event["change_id"]
 
 
+@dataclass
+class CommitProgress:
+    """Keep the last table's event IDs across a lost COMMIT acknowledgement."""
+    confirmed: set[int] = field(default_factory=set)
+    pending: tuple[int, ...] = ()
+
+
 def prepare_schema(
     conn, source: str, period: str, run_id: str, *, replay: Revision | None = None,
+    progress: CommitProgress | None = None,
 ) -> tuple[int, ...]:
     """Replan on an idle session and return committed event IDs in execution order."""
     if not run_id.strip():
         raise ValueError("Schema preparation requires a run ID")
+    progress = progress or CommitProgress()
+    if progress.pending:
+        raise PlanningError("Reconcile pending schema events before preparing more tables")
     plan = plan_load(conn, source, period, replay=replay)
     if plan.schema.issues:
         raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
@@ -67,5 +79,8 @@ def prepare_schema(
                 tuple(catalog.columns[table]) != headers + LINEAGE_ORDER
             ):
                 raise PlanningError(f"Unexpected initial column order for {name}")
+            progress.pending = tuple(ids)
+        progress.confirmed.update(ids)
+        progress.pending = ()
         committed.extend(ids)
     return tuple(committed)
