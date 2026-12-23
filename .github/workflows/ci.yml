@@ -22,7 +22,7 @@ jobs:
           docker compose --env-file .env.example up -d --wait postgres
           docker compose --env-file .env.example exec -T postgres createdb -U postgres -O warehouse publication_test
           docker compose --env-file .env.example run --rm -e 'DATABASE_URL=postgres://warehouse@postgres/publication_test?sslmode=disable&search_path=ops' migrate
-          PUBLICATION_TEST_HOST=127.0.0.1 pytest -q tests
+          PUBLICATION_TEST_HOST=127.0.0.1 pytest -q tests scripts/benchmarks
 
   migrations:
     runs-on: ubuntu-24.04
