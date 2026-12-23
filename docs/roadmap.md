@@ -1,8 +1,8 @@
 # Roadmap
 
-**Phase 1 in progress.** The read-only planner estimates table-period writes and
-checks schema compatibility. The internal schema manager handles locking and
-recovery. Next, expose manual preparation and verify real ADV schemas in PR 4B.3b.2.
+**Phase 1 in progress.** PR 4B is complete. The [ADV deployment](#adv-schema-deployment)
+prepared 101 empty tables with period indexes and a complete audit trail. Next,
+implement checksum-driven PostgreSQL row loading in PR 4C.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -80,8 +80,9 @@ when splitting a phase into PRs.
 - [x] **4B.3b.1** [Serialize schema managers and reconcile interrupted commits](architecture.md#schema-locking-and-recovery).
   Pin the revision across bounded retries, verify the final catalog under lock
   and count committed changes from the audit ledger.
-- [ ] **4B.3b.2** Add a manual Dagster job for one source-period with dry run enabled
-  by default and optional historical replay. Pass the real run ID and report changes,
+- [x] **4B.3b.2** Add a [manual Dagster job](architecture.md#manual-schema-preparation)
+  for one source-period with dry run enabled by default and optional historical
+  replay. Pass the real run ID and report changes,
   retries and timing. Use the manager's retry budget. Verify preparation, reader
   impact and an unchanged rerun across all 11 ADV months in isolation.
 
@@ -182,6 +183,41 @@ the older headers produced no extra events.
 sessions across table commits, a reader holding up DDL and a newer revision arriving
 during backoff. Injected failures immediately before and after real Postgres commits
 verified recovery, attribution across runs and the final read-only check.
+
+#### ADV schema deployment
+
+**4B.3b.2** — Ran the [manual job](../README.md#prepare-postgresql-bronze-schemas)
+against 1,111 published ADV manifests from January through November 2026 in an
+isolated Docker stack. The January preview left the catalog unchanged. Applying
+its exact filename and version created 101 tables and 101 valid period indexes
+in 101 transactions. All 202 events joined to the January manifest and the
+same Dagster run. Independent catalog checks verified the order, type and
+nullability of all 1,974 columns, including 303 lineage columns.
+
+| Apply runs | Manager time | CLI wall time | New audit events |
+|---|---:|---:|---:|
+| January deployment | 746 ms | 5,035 ms | 202 |
+| January immediate repeat | 56 ms | 4,714 ms | 0 |
+| February–November, median of 10 | 61 ms | 4,267 ms | 0 |
+| Full second pass, median of 11 | 61 ms | 4,346 ms | 0 |
+
+Manager time includes planning, locking, execution and verification. The first
+run recorded 148 ms across individual DDL statements, each truncated to whole
+milliseconds. CLI wall time includes process startup inside the container.
+All 22 subsequent applies were no-ops. Object IDs, physical file identifiers and
+audit rows stayed identical. No ADV run retried. Lake and ingestion checks matched
+before and after. All tables remained empty and no warehouse load was recorded.
+
+**Reader impact.** A separate connection polled the ledger and counted rows in
+the first committed table at roughly 10 ms intervals. During partial deployment
+63 table reads had a 95th percentile of 0.33 ms. Across the full second pass
+4,417 table reads had a 95th percentile of 0.39 ms. No reader queries failed.
+
+In a separate single-row test, a transaction held a read lock during a column
+addition. A second reader queued behind the pending DDL for 1,993 ms while an
+unrelated manifest query took 2 ms. The manager timed out, retried once and
+preserved the original row with NULL in the new column. These local measurements
+cover schema preparation only. PR 4E will benchmark populated period replacements.
 
 ### Phase 2 — Validate Form D on real archives
 

@@ -10,16 +10,21 @@ flowchart LR
         raw["raw<br>immutable zips"] --> bronze["bronze<br>Parquet"]
     end
     subgraph pg["Postgres"]
-        pgb["bronze"] --> stg["staging (dbt)"] --> marts["marts (dbt)"]
+        ops["ops · manifests and audit"] -->|prepare schema| pgb["bronze tables"]
+        pgb --> stg["staging (dbt)"] --> marts["marts (dbt)"]
     end
-    bronze --> pgb
+    bronze -->|manifest| ops
+    bronze -. row loading planned .-> pgb
     marts --> bi["Superset"]
 
     classDef planned stroke-dasharray: 5 5
-    class pgb,stg,marts planned
+    class stg,marts planned
 ```
 
-Dagster orchestrates every step; Postgres `ops` keeps ingestion state. Dashed boxes are next.
+Dagster orchestrates ingestion and schema preparation. In an isolated deployment,
+11 months of Form ADV manifests produced **101 empty tables, 101 period indexes
+and 202 audit events**. The [complete rerun](docs/roadmap.md#adv-schema-deployment)
+left every object unchanged. Row loading and the dashed layers are planned.
 
 ## Run
 
@@ -107,22 +112,67 @@ docker compose exec -T postgres psql -U warehouse -d warehouse \
   -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
 ```
 
+## Prepare PostgreSQL bronze schemas
+
+After publishing a delivery, open `warehouse_schema_prepare_job` in Dagster's
+Launchpad. Preview one period with the following configuration. The job defaults
+to `dry_run: true`. Form D uses `form_d` and a quarter such as `2026-Q1`.
+
+```yaml
+ops:
+  prepare_bronze_schema:
+    config:
+      source: form_adv
+      period: "2026-01"
+      dry_run: true
+```
+
+For the CLI, save the configuration as `schema.yaml` and run this from a shell
+with input redirection. In PowerShell, pipe `Get-Content -Raw schema.yaml` into
+the same command and omit `< schema.yaml`.
+
+```sh
+docker compose exec -T dagster-webserver dagster job execute -m pe_platform.definitions -j warehouse_schema_prepare_job -c /dev/stdin < schema.yaml
+```
+
+In Dagster **Runs**, open the run and review the `STEP_OUTPUT` event for the
+filename, version and planned counts. Use the
+[full preview](#preview-a-bronze-load) to inspect individual changes. A blocked
+preview fails with drift details. To apply the exact revision you reviewed, set
+`dry_run: false` and add both fields under `config`, replacing these placeholders.
+
+```yaml
+      file_name: "<file_name>"
+      version: "<version>"
+```
+
+Omit both fields to select the latest publication at launch. A newer revision
+can arrive between preview and apply. Explicit selection also supports older
+deliveries and preserves later columns.
+
+Apply returns `prepared` or `noop`. Both mean the schema is ready. Neither loads
+rows. Check the run's audit IDs, retries and elapsed time in the step output.
+If preparation fails, [inspect the ledger](#audit-bronze-schema-changes) by
+`dagster_run_id` and resolve any drift or contention before rerunning the same
+revision. Each completed table stays committed.
+
 ## Audit bronze schema changes
 
 Use `ops.schema_migrations` for reviewed dbmate migrations. The separate
 [bronze schema audit](docs/architecture.md#bronze-schema-audit) records source-driven
 additions. The [schema manager](docs/architecture.md#schema-locking-and-recovery)
-checks this ledger after interrupted commits. It remains internal until the manual
-Dagster job in PR 4B.3b.2. Previews take no schema advisory lock and write no events.
+checks this ledger after interrupted commits. Previews take no schema advisory lock
+and write no events.
 
 ```sql
-SELECT c.applied_at, c.change_type, c.physical_table_name, c.object_name,
+SELECT c.change_id, c.applied_at, c.change_type, c.physical_table_name, c.object_name,
        c.change_details, c.duration_ms, c.dagster_run_id AS schema_run,
        m.run_id AS manifest_run, m.source, m.file_name, m.version, m.member_name,
        f.raw_key
 FROM ops.warehouse_schema_change c
 JOIN ops.bronze_table m USING (source, file_name, version, table_name)
 JOIN ops.ingestion_file f USING (source, file_name, version)
+-- WHERE c.dagster_run_id = '<run_id>'
 ORDER BY c.applied_at DESC, c.change_id DESC;
 ```
 
