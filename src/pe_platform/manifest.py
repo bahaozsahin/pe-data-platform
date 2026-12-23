@@ -58,6 +58,14 @@ def rejects_sha256(rejects: Sequence[Sequence[str]]) -> str | None:
     return _checksum("rejects", rejects) if rejects else None
 
 
+def revision_path(source: str, period: str, table_name: str, file_name: str, version: str) -> str:
+    """Shared object path for publication and warehouse input validation."""
+    return (
+        f"{source}/{quote(table_name, safe='')}/period={period}/"
+        f"version={quote(version, safe='')}/file={quote(file_name, safe='')}"
+    )
+
+
 def build_manifest(
     record: Mapping[str, str],
     table_name: str,
@@ -73,10 +81,7 @@ def build_manifest(
         raise ValueError("Source header conflicts with reserved lineage columns")
     source, period = record["source"], record["period"]
     file_name, version = record["file_name"], record["version"]
-    part = (
-        f"{source}/{quote(table_name, safe='')}/period={period}/"
-        f"version={quote(version, safe='')}/file={quote(file_name, safe='')}"
-    )
+    part = revision_path(source, period, table_name, file_name, version)
     return {
         "source": source,
         "file_name": file_name,
