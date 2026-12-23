@@ -14,7 +14,7 @@ flowchart LR
         pgb --> stg["staging (dbt)"] --> marts["marts (dbt)"]
     end
     bronze -->|manifest| ops
-    bronze -. audited loads planned .-> pgb
+    bronze -. Dagster load assets planned .-> pgb
     marts --> bi["Superset"]
 
     classDef planned stroke-dasharray: 5 5
@@ -26,9 +26,9 @@ Dagster orchestrates ingestion and schema preparation. In an isolated deployment
 and 202 audit events**. The [complete rerun](docs/roadmap.md#adv-schema-deployment)
 left every object unchanged. The [Parquet input reader](docs/roadmap.md#adv-input-verification)
 validated 5,119,064 accepted rows across 1,111 files. In a separate
-[synthetic PostgreSQL check](docs/roadmap.md#selective-writes-and-reader-visibility),
-the writer replaced one table-period and reused 19. Audited loads and the dashed
-layers are planned.
+[synthetic PostgreSQL check](docs/roadmap.md#atomic-load-verification), the loader
+committed a correction and its audit together, replacing one table-period and
+reusing 19. The warehouse Dagster assets and dashed layers are planned.
 
 ## Run
 
@@ -276,7 +276,8 @@ Full reference: [docs/architecture.md](docs/architecture.md).
 
 - **[Revision history](docs/architecture.md#revision-history)** tracks each archive by source,
   filename and version. New downloads preserve the original SEC marker and Dagster run IDs
-  in `ops.ingestion_file`. Warehouse load history stays empty until the Postgres loader ships.
+  in `ops.ingestion_file`. The [period coordinator](docs/architecture.md#atomic-period-loads)
+  records successful loads and their physical suppliers in the same transaction.
 - **[Table manifests](docs/architecture.md#revision-specific-publication)** publish new
   Parquet and reject files together per revision. Read `ops.current_bronze_revision`
   joined to `ops.bronze_table` on `(source, file_name, version)` for the current keys.

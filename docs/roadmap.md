@@ -1,8 +1,9 @@
 # Roadmap
 
-**Phase 1 in progress.** The [period writer and performance observer](#selective-writes-and-reader-visibility)
-passed synthetic PostgreSQL checks. Next, reconcile archive totals and commit
-data and load history together in PR 4C.3. Real ADV deployment follows in 4C.5.
+**Phase 1 in progress.** [Atomic period loads](#atomic-load-verification) passed
+synthetic PostgreSQL checks. Next, implement locking and recovery in PR 4C.4
+alongside reproducible benchmark fixtures in PR 4E.2b. Real ADV deployment
+follows in 4C.5.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -101,8 +102,8 @@ when splitting a phase into PRs.
   quoted headers and `_period`, preserving text and leaving absent columns NULL.
   Check each result and report actual deletes, copies and duration. Test rollback,
   reader visibility, unchanged reuse and preservation of other periods.
-- [ ] **4C.3** Commit one source-period atomically. Reconcile the incoming table
-  count and accepted total against `ops.ingestion_file`, then write the parent
+- [x] **4C.3** [Commit one source-period atomically](architecture.md#atomic-period-loads).
+  Reconcile table and accepted row counts against `ops.ingestion_file`, then write the parent
   and all table audit records. Roll back on any mismatch. Confirm identical
   reissues and reject-only changes without rewriting rows or changing their
   physical supplier. An ordinary no-op adds no audit records.
@@ -129,17 +130,22 @@ when splitting a phase into PRs.
   in a separate tooling PR. Sample availability or consistent multi-table
   snapshots. Report latency, gaps, errors, timeouts, optional lock observations
   and cluster WAL growth as JSON. Test commit, rollback and contention.
-- [ ] **4E.2** Compare selective loading with full-period replacement from the same starting
-  snapshot. Exercise initial load, unchanged rerun, identical reissue, small and large
-  corrections, reject-only changes, schema evolution and replay. Record dataset size,
-  hardware, commit and repeated timings.
-- [ ] **4E.2** Measure end-to-end duration, transaction time, rows deleted and copied, tables
+- [x] **4E.2a** Check physical and audited history in one reader snapshot.
+  Distinguish unconfirmed, removed and empty tables. Verify original suppliers,
+  period totals and first and last load IDs across commits and rollbacks.
+- [ ] **4E.2b** Generate deterministic datasets with configurable table sizes,
+  fixed seeds and equivalent starting snapshots. Include initial loads, unchanged
+  reruns, identical reissues, small and large corrections, reject-only changes,
+  schema evolution and replay.
+- [ ] **4E.2c** Compare selective loading with full-period replacement after the
+  ADV deployment. Record dataset size, hardware, commit and repeated timings.
+  Measure end-to-end duration, transaction time, rows deleted and copied, tables
   skipped, PostgreSQL write-ahead log (WAL) bytes and peak memory in an isolated stack.
-- [ ] **4E.2** Poll from a separate connection through commit and forced rollback. Record reader
+- [ ] **4E.2c** Poll from a separate connection through commit and forced rollback. Record reader
   latency, lock waits, timeouts and errors. Verify each snapshot shows a complete old or
   new period and that rollback preserves the previous revision. Report schema changes
   separately because they can block readers.
-- [ ] **4E.2** Require identical analytical results to full replacement, zero bronze writes on
+- [ ] **4E.2c** Require identical analytical results to full replacement, zero bronze writes on
   unchanged reruns and zero rewrites of unaffected table-periods. Report measured savings
   and regressions before setting performance thresholds.
 
@@ -296,8 +302,8 @@ target interval of 10 ms, with additional boundary reads. All 50 samples
 matched an allowed snapshot.
 There were no reader errors, timeouts or sampled lock waits. Timing includes
 the baseline pass, writes, verification and transaction exit. It excludes
-Parquet preparation and the future audit step. These small synthetic runs
-exercise correctness. PR 4E.2 will compare strategies on equivalent snapshots.
+Parquet preparation and audit persistence. These small synthetic runs
+exercise correctness. PR 4E.2c will compare strategies on equivalent snapshots.
 
 **Observer controls.** In a separate 2,000-row fixture with deliberate pauses
 and 20 ms polling, the reader saw 32 valid snapshots on rollback and 33 on
@@ -305,6 +311,29 @@ commit. The respective p95 latencies were 1.27 and 1.40 ms. A 402 ms idle
 window recorded zero WAL growth. Holding an exclusive table lock for about
 530 ms produced 26 lock observations and three 130 ms lock timeouts. Reads
 resumed after release.
+
+#### Atomic load verification
+
+**4C.3 and 4E.2a** — Three fresh fixtures on isolated PostgreSQL 17.12 each
+contained 20 tables of 5,000 rows. Each trial forced an exception after both
+audit inserts, then committed the same one-value correction and confirmed
+an identical reissue.
+The correction replaced one table-period. The reissue reused all 100,000
+rows and recorded a new load ID. After every outcome, independent reads
+verified every value, the visible load and all 20 supplier IDs.
+
+| Scenario | Median workload window | Median audit SQL and archive checks | Median cluster WAL growth | Samples |
+|---|---:|---:|---:|---:|
+| Forced rollback | 86.3 ms | No result returned | 744,744 bytes | 34 |
+| Correction | 92.0 ms | 16.0 ms | 744,616 bytes | 34 |
+| Identical reissue | 82.4 ms | 18.1 ms | 6,248 bytes | 32 |
+
+Windows cover the coordinator through commit or rollback, excluding Parquet
+preparation. At a 10 ms target interval plus boundary reads, the observer checked
+one changed and one reused table with their audit and the period totals. All
+100 snapshots were valid, with zero audit mismatches, errors or timeouts.
+These timings include additional observer work compared with the writer-only
+checks above. They cannot isolate the cost of adding the audit.
 
 ### Phase 2 — Validate Form D on real archives
 

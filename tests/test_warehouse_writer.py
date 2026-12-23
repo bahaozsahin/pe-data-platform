@@ -1,18 +1,15 @@
 """Exercise real PostgreSQL COPY and rollback against disposable published revisions."""
 from dataclasses import replace
-from unittest.mock import Mock
-from uuid import uuid4
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from psycopg import errors, sql
 
-from pe_platform import manifest, storage
+from pe_platform import manifest
 from pe_platform.warehouse import writer
 from pe_platform.warehouse.inputs import InputError, prepare_inputs
+from pe_platform.warehouse.loader import execute_load
 from pe_platform.warehouse.planner import PlanningError, dry_run
-from pe_platform.warehouse.prepare import prepare_schema
 from pe_platform.warehouse.reconcile import PhysicalRowMismatch
 
 FUND = 'Fund "D"'
@@ -24,58 +21,9 @@ def _table(source, name):
     return sql.Identifier("bronze", f"{source}__{name}")
 
 
-@pytest.fixture
-def delivery(connect, monkeypatch):
-    source, objects = uuid4().hex, {}
-
-    def download(bucket, key, path):
-        pq.write_table(objects[key], path)
-
-    monkeypatch.setattr(storage, "s3_client", lambda: Mock(download_file=download))
-    monkeypatch.setattr(storage, "bucket", lambda: "test")
-
-    def publish(version, tables):
-        record = {"source": source, "file_name": "jan", "version": version, "period": "01"}
-        entries = []
-        for name, data in tables.items():
-            entry = manifest.build_manifest(
-                record, name, "csv", data, [], origin="live", run_id="t"
-            )
-            entries.append(entry)
-            for col, value in (("_source_file", "jan"), ("_source_version", version)):
-                data = data.append_column(col, pa.array([value] * len(data), pa.string()))
-            objects[entry["parquet_key"]] = data
-        with connect() as conn:
-            conn.execute("""
-                INSERT INTO ops.ingestion_file
-                    (source,file_name,version,period,raw_key,sha256,size_bytes,downloaded_at)
-                VALUES (%s,'jan',%s,'01','raw','zip',1,clock_timestamp())
-            """, (source, version))
-            storage.publish_bronze(conn, {**record, "bronze_at": None}, entries, "test")
-        with connect() as conn:
-            prepare_schema(conn, source, "01", "schema")
-        return dry_run(source, "01")
-
-    return publish
-
-
 def _initial(connect, plan):
-    """Supply a committed initial baseline for tests of subsequent period writes."""
-    with prepare_inputs(plan) as prepared, connect() as conn, conn.transaction():
-        results = writer.write_period(conn, prepared)
-        load = conn.execute("""
-            INSERT INTO ops.warehouse_load
-                (source,file_name,version,dagster_run_id,started_at,
-                 rows_loaded,tables_loaded,load_reason)
-            VALUES (%s,'jan','A','test',now(),%s,%s,'initial') RETURNING load_id
-        """, (plan.source, plan.estimated_copies, len(results))).fetchone()["load_id"]
-        for result in results:
-            action = result.baseline.action
-            conn.execute("""
-                INSERT INTO ops.warehouse_load_table
-                VALUES (%s,%s,'insert','initial_load',0,%s,%s,0,%s,%s,0)
-            """, (load, action.table_name, action.expected_rows, result.verified_rows,
-                  result.rows_copied, load if result.rows_copied else None))
+    with prepare_inputs(plan) as prepared, connect() as conn:
+        execute_load(conn, prepared, "initial")
 
 
 def _values(conn, source, name):

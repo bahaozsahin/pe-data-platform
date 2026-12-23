@@ -41,7 +41,7 @@ flowchart LR
     raw -.-> rejects
     bronze -->|manifest| ops
     ops -->|manual schema preparation| pgb
-    bronze -. audited loads planned .-> pgb
+    bronze -. Dagster load assets planned .-> pgb
     pgb --> stg --> marts --> bi
 
     classDef planned stroke-dasharray: 5 5
@@ -61,15 +61,15 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.ingestion_file` | Raw and bronze assets, backfill | One row per (source, file, version). Backfill sets only the manifest table count. |
 | ops | `ops.bronze_table` | Bronze assets and backfill | One manifest entry per published archive revision and logical table. |
 | ops | `ops.current_bronze_revision` | view | Most recently downloaded published archive per source and period, independent of warehouse load order. |
-| ops | `ops.warehouse_load` | Postgres loader *planned* | One row per successful period replacement, including replays. |
-| ops | `ops.warehouse_load_table` | Postgres loader *planned* | One action per load and logical table, including removals. Records verified rows, writes and the physical supplier. |
+| ops | `ops.warehouse_load` | [Period transaction](#atomic-period-loads) | One row per successful confirmation or replay. |
+| ops | `ops.warehouse_load_table` | [Load audit](#table-load-audit-and-physical-provenance) | One action per load and logical table, including removals. Records verified rows, writes and the physical supplier. |
 | ops | `ops.current_warehouse_table` | view | Tables in the current warehouse load with confirming and physical archive identities. |
 | ops | `ops.current_warehouse_revision` | view | Most recent successful load per source and period. A period with no loads has no row. |
 | ops | `ops.revision_history` | view | One row per download with its predecessor, change counts and lake and warehouse state. |
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
-| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Audited loads and the `pg_bronze_form_*` assets are planned. |
+| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. The `pg_bronze_form_*` assets are planned. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -144,8 +144,8 @@ archive checksum and raw key identify the bytes. `download_run_id` and `bronze_r
 link the two lake stages to Dagster. An unchanged rerun preserves both IDs. Older rows
 keep unknown provenance as NULL and continue to use their existing version for deduplication.
 
-**Warehouse history.** The loader will serialize replacements for a source period and
-append a load record after reconciliation in the same transaction. Each record points to
+**Warehouse history.** The loader appends a load record after reconciliation in
+the same transaction as the physical changes. Each record points to
 the exact archive, with a Dagster run ID, start and completion times, verified row and
 table counts, and reason (`initial`, `revision` or `replay`). Failed attempts remain in
 Dagster. The view orders successful loads by completion time, then load ID to break ties.
@@ -154,8 +154,8 @@ A pending download or rolled-back replacement cannot change the current revision
 ### Table load audit and physical provenance
 
 The [table audit migration](../db/migrations/20261222193303_warehouse_load_table.sql) adds
-`ops.warehouse_load_table` with key `(load_id, table_name)`. The planned loader will
-serialize writers per source and period, reconcile the physical data, then insert
+`ops.warehouse_load_table` with key `(load_id, table_name)`. The loader
+reconciles the physical data, then inserts
 the parent and all actions in that same transaction. An ordinary no-op rerun writes
 neither. A new delivery with identical accepted content still records its confirmation.
 
@@ -407,18 +407,46 @@ Require agreement between expected, submitted and server-reported COPY counts.
 Check the resulting rows after each action, including reuse. Return the baseline,
 actual deletes and copies, verified rows and elapsed milliseconds per table.
 Timing includes the final check and excludes the initial baseline pass. The
-writer never commits. Its results are pending until the caller records the
-period audit and commits together in PR 4C.3. Any failure requires rollback.
+writer never commits. The coordinator owns the transaction.
+
+### Atomic period loads
+
+[`execute_load(conn, prepared, run_id)`](../src/pe_platform/warehouse/loader.py)
+requires an idle session and a nonblank run ID. This keeps the commit boundary
+at the outermost transaction. Prepare schemas and files separately. Only one
+writer may run per source-period until PR 4C.4 adds locking and replanning.
+
+After physical verification, the [audit code](../src/pe_platform/warehouse/audit.py)
+checks every result against the ordered plan. It compares verified rows and
+incoming table count with the exact published archive in `ops.ingestion_file`.
+The table count includes empty tables and excludes removals. The row total
+excludes rejects. After inserting the parent, the loader inserts all actions
+in one statement so the inventory trigger runs once per batch. It returns
+success only after the deferred checks and commit succeed. Errors before commit
+roll back data and audit together. Prior schema changes remain committed.
+
+PostgreSQL supplies the transaction start and records `completed_at` at parent
+insertion. Monotonic elapsed times separate writing and reconciliation from
+archive checks and audit SQL. Total transaction time includes commit. If the
+commit acknowledgement is lost, retain the candidate load ID and raise
+`UncertainLoadCommit`. Reusing unresolved progress blocks another attempt.
+Fresh-session recovery and retries belong to PR 4C.4.
 
 ### Measuring warehouse writes
 
-The separate PR 4E.1 observer uses read-only connections independent of the
+The [observer](../scripts/benchmarks/README.md) uses read-only connections independent of the
 writer. A lightweight query measures availability. For consistency checks,
 one statement per sample compares counts and physical suppliers across selected
 tables against allowed snapshots. Include the original supplier on reuse and
 check the final state after commit or rollback. Report latency percentiles with
 sample counts, gaps, timeouts, errors and optional lock observations. Short
 waits can fall between samples.
+
+PR 4E.2a adds optional `--confirmations` paired with `--states`. Each sample
+checks physical rows, selected table audits, original suppliers and period-wide
+audit totals against the confirmed archive in one snapshot. A missing table
+and a confirmed empty table are distinct. Pin the old load ID to distinguish
+same-archive replays. See the [joint checks](roadmap.md#atomic-load-verification).
 
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back
@@ -441,7 +469,7 @@ current published lake revision and current warehouse revision can be three diff
 including replays. The comparison status is `initial`, `compared`, `incomparable` if any
 shared table has incompatible hashes, or `unavailable` for a gap.
 
-`ops.revision_table_changes` calls the same function that the planned loader will use.
+`ops.revision_table_changes` calls the same function as the load planner.
 Its `previous_manifest` and `current_manifest` fields are complete `ops.bronze_table`
 records, including object keys, hashes, ordered headers, recording times, origins and run IDs.
 Missing sides are NULL. A digest difference identifies an affected table. Locating
