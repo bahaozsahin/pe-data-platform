@@ -178,7 +178,8 @@ Insert checks require matching manifest counts and table membership. Reuse requi
 compatible checksums, equal accepted content, column membership and row count. Reject
 or header-order changes alone allow reuse. A deferred check at commit rejects missing
 actions, inconsistent totals and backdated loads. These checks validate audit claims
-against metadata. The loader must separately verify the physical rows.
+against metadata. [Physical row reconciliation](#physical-row-reconciliation)
+checks what is actually stored in bronze.
 
 When A writes rows and B and C reuse them, C's `physical_load_id` points directly to A.
 Keep A's `_source_file` and `_source_version` on those rows. The
@@ -360,6 +361,33 @@ original plan, compressed bytes and separate download and validation times.
 Paths use generated names in a private temporary directory. Leaving the context
 removes the directory, including on a failed download, validation or consumer
 error. No warehouse transaction or audit entry is created. See the [ADV measurements](roadmap.md#adv-input-verification).
+
+### Physical row reconciliation
+
+The [reconciler](../src/pe_platform/warehouse/reconcile.py) runs inside the caller's
+transaction with a ready schema plan. It only reads Postgres. It cannot reserve a
+baseline against concurrent writers. The loader must still replan under the
+source-period lock in [PR 4C.4](roadmap.md#pr-4c--transactional-bronze-loader).
+
+Before the first write, `verify_baseline(conn, plan)` reads the current warehouse
+revision and its table audit in one query. Require the planned load ID and archive
+identity, even on a replay of the same archive. Check the audit totals, previous
+table membership, per-table counts and retained supplier IDs. An ordinary `noop`
+stops after the metadata checks.
+
+For each action, count rows for the requested `_period` and count mismatches in
+`_source_file` or `_source_version` in the same scan. Resolve the previous supplier
+from `ops.current_warehouse_table` even for tables about to be replaced, cleared
+or removed. If A wrote the rows and B confirmed them, the next replacement must
+find A's lineage. An insert requires an empty period, including after removal.
+
+Only after every table passes does the caller receive the ordered baselines.
+After each action, `verify_result(conn, baseline)` checks the expected count and
+the incoming revision for new rows or the original supplier for reused rows.
+Cleared, removed and header-only results must be empty. A physical mismatch
+reports the source, period, table, stage and counts without exposing filing values.
+The caller must roll back on failure. Changes to other values that preserve counts
+and lineage require the deeper checksum verification planned in PR 4D.
 
 ### Comparing revisions
 
