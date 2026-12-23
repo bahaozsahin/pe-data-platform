@@ -137,11 +137,20 @@ docker compose exec -T dagster-webserver python -m pe_platform.warehouse form_ad
   --replay "<file_name>" "<version>"
 ```
 
-The JSON report lists the warehouse and target revisions, table decisions, reasons
-and estimated row writes. `noop` means the same archive is already confirmed.
-A missing target, incomplete inventory or inconsistent load history returns a
-nonzero exit code. The preview reads only Postgres metadata. It never downloads
-files, changes schemas or loads data.
+The JSON report lists the revisions, table decisions, reasons and estimated row writes.
+Read `schema.status` even when the data outcome is `noop`. The preview checks
+[schema history and the live catalog](docs/architecture.md#bronze-schema-planning)
+in the same read-only snapshot. It never downloads files, executes DDL or loads rows.
+
+| `schema.status` | Exit | Meaning |
+|---|---|---|
+| `ready` | 0 | Existing objects are compatible. |
+| `changes_required` | 0 | Review `schema.actions` for proposed tables, nullable columns and period indexes. |
+| `blocked` | 1 | Inspect `schema.issues` for expected and actual definitions and any related audit IDs. All schema actions are withheld. |
+
+`schema.retained_columns` lists established columns omitted by the incoming headers.
+For example, an older replay keeps columns added later. A missing target, incomplete
+inventory or inconsistent load provenance still exits with an error before a report.
 
 ## Audit revisions
 

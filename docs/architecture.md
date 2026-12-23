@@ -112,7 +112,8 @@ Only column additions set `column_name`. The database checks the complete JSON
 definition. Relation names are unique across the bronze schema. Each physical table
 can have one managed period index and one addition per column across all deliveries.
 Initial headers cannot be added again. A prior column or index event also establishes
-that the table already existed. The catalog inspector will check physical drift separately.
+that the table already existed. The [catalog inspector](#bronze-schema-planning)
+checks physical drift separately.
 
 The manifest foreign key needs a row lock under the owner role. A column-level
 `UPDATE` grant on `ops.bronze_table.run_id` permits the lock. A statement trigger
@@ -207,9 +208,45 @@ reject and column-order changes. Only reuse carries a prior physical load ID.
 
 Estimate row writes as deletes plus copies. Compare with deleting all previous
 rows and copying all incoming rows. A zero denominator gives a NULL percentage.
-These estimates exclude schema changes, WAL and elapsed time. Catalog inspection
-and physical verification are later steps. The loader must replan under its
-period lock before execution because a preview reserves no warehouse state.
+These estimates exclude schema changes, WAL and elapsed time. Physical row
+verification belongs to the loader. It must replan under its period lock before
+execution because a preview reserves no warehouse state.
+
+### Bronze schema planning
+
+Before returning even a data `noop`, inspect the union of the incoming and previous
+tables for this period. The [catalog reader](../src/pe_platform/warehouse/catalog.py)
+uses bulk queries in the load planner's read-only snapshot. It reads the bronze
+namespace, live columns and indexes, then combines schema events and successfully
+loaded manifests across periods and revisions. A published manifest alone requests
+a schema. An audited creation or successful load establishes what must still exist.
+
+The [schema planner](../src/pe_platform/warehouse/schema.py) checks three contracts.
+
+| Object | Required state |
+|---|---|
+| Table | An ordinary table named `{source}__{table_name}` in `bronze`. A new name must be free across tables, indexes, other relations and planned objects. |
+| Columns | Source fields are nullable `text`. All three lineage fields are `text NOT NULL`. Defaults, generated values and identities are incompatible. Match by exact name regardless of physical order. |
+| Period index | A live, valid, ready, non-unique B-tree on `_period` only. No predicate, expression or included columns. Honor the audited name when present. |
+
+Preserve case, spaces, quotes and punctuation for quoted identifiers. Reject blank,
+NUL-containing or overlength names, duplicate headers and collisions with lineage or
+Postgres system columns. Measure UTF-8 bytes against `max_identifier_length`. Only
+generated index names may be shortened. If `{table}_period_ix` exceeds the limit,
+shorten the table prefix at a character boundary and append an underscore, the first
+16 hex characters of the full physical name's SHA-256 and `_period_ix`. Check the
+result for collisions. The executor must quote each identifier separately.
+
+For each table in name order, propose creation with all headers in manifest order
+or additions in incoming order, followed by any new index. Keep omitted columns
+for historical rows and report them in `retained_columns`. A removed table still
+needs inspection for period deletion but receives no additions. Never infer renames.
+
+Missing established objects, untracked objects on a target table, incompatible
+definitions and name conflicts block the entire plan. Report all issues with
+expected and actual state and available change IDs. Withhold schema actions, even
+if another table would be safe. Data estimates remain informational. The future
+executor must reject blocked plans and recheck under the schema lock before DDL.
 
 ### Comparing revisions
 
@@ -399,6 +436,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Reconstruct from verified ZIPs in a manual job | Period-only files may belong to a later revision. Operators can control the cost of replay and distinguish it from original processing. | Historical parser versions are needed for reproducibility. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
 | dbmate for reviewed DDL, separate ledger for source-driven additions | Track infrastructure versions in Git and trace generated bronze objects to the triggering delivery even if the load fails. | Upstream evolution requires destructive changes. |
+| Check additive changes against committed history and the live catalog on every preview | Detect missing or untracked objects even when data checksums agree. Preserve columns for older periods and replays. | An explicit, audited repair or adoption process is introduced. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
@@ -410,7 +448,7 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Implement [catalog inspection, schema preparation, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
+1. Implement [schema preparation, loading and verification](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
 2. First real Form D run; confirm the page links and TSV parsing.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
