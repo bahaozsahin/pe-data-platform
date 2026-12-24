@@ -1,7 +1,7 @@
 """Prepare immutable lake inputs before opening the warehouse data transaction."""
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -27,6 +27,21 @@ class PreparedInputs:
     download_seconds: float
     validation_seconds: float
 
+    def for_plan(self, plan: LoadPlan) -> "PreparedInputs | None":
+        """Bind only previously validated files to a fresh plan, or request preparation."""
+        old = self.plan
+        if (plan.source, plan.period) != (old.source, old.period):
+            return None
+        available = {item.table_name: item for item in _required(old)}
+        files = {}
+        for item in _required(plan):
+            previous = available.get(item.table_name)
+            if (plan.incoming_revision != old.incoming_revision or previous is None
+                    or _identity(item) != _identity(previous)):
+                return None
+            files[item.table_name] = self.files[item.table_name]
+        return replace(self, plan=plan, files=MappingProxyType(files))
+
     def check_inventory(self) -> None:
         """Check the entire local file set before any destructive operation."""
         required = {item.table_name for item in _required(self.plan)}
@@ -35,6 +50,11 @@ class PreparedInputs:
         for name, path in self.files.items():
             if not path.is_file():
                 raise InputError(f"{name}: missing prepared file")
+
+
+def _identity(item: TableAction) -> tuple:
+    return (item.parquet_key, item.column_names, item.expected_rows,
+            item.checksum_version, item.content_sha256)
 
 
 def _required(plan: LoadPlan) -> Iterator[TableAction]:

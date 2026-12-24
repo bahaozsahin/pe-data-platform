@@ -366,8 +366,8 @@ error. No warehouse transaction or audit entry is created. See the [ADV measurem
 
 The [reconciler](../src/pe_platform/warehouse/reconcile.py) runs inside the caller's
 transaction with a ready schema plan. It only reads Postgres. It cannot reserve a
-baseline against concurrent writers. The loader must still replan under the
-source-period lock in [PR 4C.4](roadmap.md#pr-4c--transactional-bronze-loader).
+baseline against concurrent writers. The [load manager](#load-locking-and-replanning)
+reserves the period before taking the authoritative planning snapshot.
 
 Before the first write, `verify_baseline(conn, plan)` reads the current warehouse
 revision and its table audit in one query. Require the planned load ID and archive
@@ -413,8 +413,8 @@ writer never commits. The coordinator owns the transaction.
 
 [`execute_load(conn, prepared, run_id)`](../src/pe_platform/warehouse/loader.py)
 requires an idle session and a nonblank run ID. This keeps the commit boundary
-at the outermost transaction. Prepare schemas and files separately. Only one
-writer may run per source-period until PR 4C.4 adds locking and replanning.
+at the outermost transaction. The caller prepares schemas and files separately
+and must hold the coordination locks through transaction exit.
 
 After physical verification, the [audit code](../src/pe_platform/warehouse/audit.py)
 checks every result against the ordered plan. It compares verified rows and
@@ -430,7 +430,37 @@ insertion. Monotonic elapsed times separate writing and reconciliation from
 archive checks and audit SQL. Total transaction time includes commit. If the
 commit acknowledgement is lost, retain the candidate load ID and raise
 `UncertainLoadCommit`. Reusing unresolved progress blocks another attempt.
-Fresh-session recovery and retries belong to PR 4C.4.
+Fresh-session recovery and retries belong to PR 4C.4b.
+
+### Load locking and replanning
+
+Use [`manage_load(source, period, run_id, *, replay=None)`](../src/pe_platform/warehouse/load_manager.py)
+for coordinated loads. Preview the plan, run the [schema manager](#schema-locking-and-recovery)
+if required and validate local files before taking either load lock. DDL targets
+the previewed revision. An ordinary data load still follows the latest publication.
+
+On a dedicated autocommit session, try two session advisory locks in order.
+
+1. Shared `warehouse:bronze:schema` allows concurrent loaders and excludes managed DDL.
+2. Exclusive `warehouse:bronze:load:{source}:{period}` admits one writer for that period.
+
+Both acquisitions are nonblocking. Keep the same session for a fresh read-only
+plan and the separate atomic transaction. Closing it releases both locks on
+success, conflict or failure. Connection setup allows five seconds, physical
+lock waits two seconds and statements 120 seconds by default (`statement_timeout_ms`).
+Ordinary readers and lake publishers do not acquire these locks. Manual SQL can bypass them.
+
+The locked snapshot fixes the target for this transaction. A later publication
+remains eligible for the next run. Explicit replay keeps its requested archive
+but always compares against the current warehouse load and physical suppliers.
+
+- If a competitor already confirmed the target, an ordinary load becomes a no-op.
+- Bind only the files needed by the fresh plan. Match source, period, revision,
+  table, key, ordered columns, row count, checksum version and digest.
+- If DDL or different files are needed, close the session and discard the
+  temporary files before preparing again. Stop after three changing plans.
+- Drift, contention (`LoadBusy`) and uncertain commits propagate immediately
+  from the load attempt. The schema manager retains its own retry policy.
 
 ### Measuring warehouse writes
 
@@ -447,6 +477,14 @@ checks physical rows, selected table audits, original suppliers and period-wide
 audit totals against the confirmed archive in one snapshot. A missing table
 and a confirmed empty table are distinct. Pin the old load ID to distinguish
 same-archive replays. See the [joint checks](roadmap.md#atomic-load-verification).
+
+The [benchmark tools](../scripts/benchmarks/README.md) generate local synthetic
+archives one table at a time. A fixed seed, format version and table sizes define
+the baseline. Each scenario describes its own expected actions, writes and
+one-based supplier steps independently of the planner. Compare logical manifests
+and ordered columns across runs. `dataset.json` is written last alongside
+revision-specific Parquet and rejects. PR 4E.2b.2 will publish equivalent
+starting states in isolation before the strategy comparison in 4E.2c.
 
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back
@@ -646,6 +684,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Check additive changes against committed history and the live catalog on every preview | Detect missing or untracked objects even when data checksums agree. Preserve columns for older periods and replays. | An explicit, audited repair or adoption process is introduced. |
 | Commit DDL, audit events and verification per physical table | Release locks as each table finishes and resume from committed evidence. Regular index creation shares the transaction. | Index builds on populated tables cause unacceptable write delays. |
 | Serialize schema managers on one session lock | Keep coordination across table commits and reconcile uncertain outcomes before another write. | Independent sources experience sustained schema contention. |
+| Share the schema lock and serialize warehouse writers by source and period | Replan against committed history without delaying lake publication or holding locks during downloads. | A consumer requires freshness through commit or concurrent loads starve DDL. |
 | Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
