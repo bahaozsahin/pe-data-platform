@@ -1,5 +1,46 @@
 # Warehouse measurement probes
 
+## Generate local synthetic fixtures
+
+Use a fresh directory outside the checkout. This Bash example writes to a host
+temporary directory through a disposable container. No database or lake is needed.
+
+```bash
+out=$(mktemp -d)
+docker compose run --rm -T --no-deps \
+  -v ./scripts/benchmarks:/app/scripts/benchmarks:ro -v "$out:/out" dagster-webserver \
+  python scripts/benchmarks/datasets.py /out/run --preset small --scenario small-correction
+```
+
+Call `generate(destination, preset="small", scenario="small-correction", seed=42)`
+from Python for the same index. Choose `tiny` (default, 5 × 100), `small` (20 ×
+5,000), `medium` (50 × 20,000) or `large` (opt-in, 100 × 50,000) per revision.
+Override `--tables` and `--rows`, or specify e.g. `--sizes 0 17 500` for an
+empty table and two populated tables. `--seed` defaults to 42.
+
+Each scenario starts independently from revision A. The same seed and effective
+table sizes give the same baseline. Keep scenarios in separate directories.
+
+| Scenario | Expected change |
+|---|---|
+| `initial` (default), `unchanged` | Insert A, optionally repeat A as a no-op |
+| `identical-reissue` | Confirm B, retain A's suppliers |
+| `small-correction`, `large-correction` | Adjust one asset value, or all asset values in 75% of populated tables rounded up |
+| `reject-only`, `column-reorder` | Change rejected rows or header order and reuse accepted rows |
+| `schema-addition`, `empty`, `remove` | Add a currency column, keep just the headers, or omit the table |
+| `replay` | Apply the small correction, then replay A. The corrected table's supplier becomes step 3 |
+
+Single-table edits target the first populated table. The index `dataset.json`
+appears last. It records the configuration, per-revision archive identities,
+manifests and independently specified selective actions, write counts and
+one-based supplier steps (null for no rows). Check the index before using
+the generated Parquet and reject objects. Nothing is published by this command.
+The fixtures include duplicate records, Unicode, quoted text, tabs, newlines,
+NULLs and empty strings. Tables with at least 100 rows include a 9,300-character
+note. The reject-only scenario uses the ingestion gate to check the chosen size.
+
+## Observe PostgreSQL
+
 Use an isolated stack with the bronze tables already prepared. Start the
 reader from the repo root, then run the workload independently during the
 window. The following Bash example observes a single empty table for 10 seconds.
