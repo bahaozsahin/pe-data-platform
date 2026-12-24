@@ -39,6 +39,48 @@ The fixtures include duplicate records, Unicode, quoted text, tabs, newlines,
 NULLs and empty strings. Tables with at least 100 rows include a 9,300-character
 note. The reject-only scenario uses the ingestion gate to check the chosen size.
 
+## Publish one synthetic revision
+
+Use a fresh project per experiment. From the repository root with the usual
+local configuration, run this Bash example with Docker Compose supporting `!reset`.
+The overlay uses separate PostgreSQL and SeaweedFS volumes and publishes no
+ports. Start only the services in the example. Always supply the project name.
+
+```bash
+target=pe-verify-bench-selective
+bench() {
+  docker compose -p "$target" -f docker-compose.yml -f scripts/benchmarks/compose.yml "$@"
+}
+bench up -d --build dagster-webserver
+bench exec -T dagster-webserver python scripts/benchmarks/datasets.py \
+  /tmp/run --preset small --scenario small-correction
+bench exec -T dagster-webserver python scripts/benchmarks/fixtures.py \
+  --target "$target" --dataset /tmp/run --revision A
+```
+
+To publish B, repeat the last command with `--revision B` after A. Allow
+the baseline loader to load A first when testing a correction. This tool
+only publishes to the lake and ingestion ledger. Baseline loading and
+equivalence checks follow separately. Stop the project with `bench down`.
+Volumes persist. Use a different project for an independent trial.
+
+The target must start with `pe-verify-bench-` and match the PostgreSQL cluster
+name and bucket. Keep the project dedicated to the publisher. The publisher
+locks out other fixture publishers, rejects unrelated history or lake objects
+and verifies prior bytes before reuse. A matching repeat is a no-op. If an
+interruption leaves unregistered objects, keep the evidence and choose a new
+project. The tool never clears data.
+
+The publisher regenerates the complete scenario with the pinned environment
+and checks the input index and files byte for byte. It constructs real UTF-8
+CSV ZIPs with fixed timestamps and records their measured sizes and SHA-256
+digests. CSV uses bare empty fields for NULL and quoted empty strings for
+empty text. The SEC parser conflates these values, so the publisher uploads
+validated Parquet and rejects directly, then commits the archive and manifests
+together. `prepare_ms` covers validation and ZIP creation for all revisions.
+`publish_ms` covers the connection, destination checks, uploads and commit.
+Exclude both from loader timings.
+
 ## Observe PostgreSQL
 
 Use an isolated stack with the bronze tables already prepared. Start the
