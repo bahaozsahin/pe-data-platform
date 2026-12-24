@@ -1,9 +1,9 @@
 # Roadmap
 
-**Phase 1 in progress.** [Locked replanning](#locked-load-verification) and
-[deterministic datasets](#benchmark-dataset-generation) passed isolated checks.
-Next, implement load retries and recovery in 4C.4b alongside isolated fixture
-publication in 4E.2b.2. Real ADV loading follows in 4C.5.
+**Phase 1 in progress.** [Load retries](#load-retry-verification) and
+[fixture publication](#isolated-fixture-publication) passed isolated checks.
+Next, reconcile uncertain commits in 4C.4b.2 alongside equivalent warehouse
+baselines in 4E.2b.2b. Real ADV loading follows in 4C.5.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -111,16 +111,22 @@ when splitting a phase into PRs.
   Prepare schemas and files first. Share the schema lock, serialize each
   source-period and recheck the latest target or pinned replay. Release locks
   before preparing changed inputs. Bound the number of replanning passes.
-- [ ] **4C.4b** Share one bounded budget across replans and transient load
-  retries. Back off outside locks. Reacquire locks on a fresh session before
+- [x] **4C.4b.1** [Bound retries and report execution metadata](architecture.md#load-retries-and-execution-metadata).
+  Share three attempts across replans and transient load failures. Back off
+  outside locks. Report attempts, conflicts, replans, delays, work and timings.
+  Stop on uncertain commits.
+- [ ] **4C.4b.2** Reacquire locks on a fresh session before
   checking an uncertain commit by exact historical load ID, identity, actions
   and suppliers, even if superseded. Allow a final read-only probe. Report
-  attempts, conflicts, replans, delays, recovered commits and timings.
+  recovered outcomes separately and leave unavailable timings null.
 - [ ] **4C.5** Verify real ADV loads in isolated Dagster runs, starting with
   January and March, then covering all 11 months. Measure preparation, transaction
   and rerun times. Check counts, audit links and zero writes on unchanged reruns.
 
 ##### PR 4D — Integrity and recovery
+
+- [ ] Evaluate durable request identity and deduplication for explicit replays
+  after a worker crash loses the in-memory candidate load ID.
 
 - [ ] Add deep verification that recomputes warehouse checksums, including reused
   rows. Detect same-count corruption and test forced repair separately from
@@ -141,7 +147,10 @@ when splitting a phase into PRs.
   with configurable table sizes, seeds, manifests and expected actions for
   initial loads, reruns, reissues, small and large corrections, reject changes,
   column reorder and addition, empty and removed tables, and replay.
-- [ ] **4E.2b.2** Publish the generated objects in isolation. Establish independent
+- [x] **4E.2b.2a** [Publish individual revisions](../scripts/benchmarks/README.md)
+  to an isolated database and lake. Validate the fixture, construct deterministic
+  ZIPs and verify existing evidence before accepting an ordered repeat.
+- [ ] **4E.2b.2b** Establish scenario-specific, independent
   equivalent starting snapshots for each strategy. Verify content, indexes,
   schemas and supplier history against the fixture before timing the workload.
 - [ ] **4E.2c** Compare selective loading with full-period replacement after the
@@ -377,6 +386,42 @@ measures the generator process. Each row below describes one run.
 Repeating the small correction took 1.699 s and produced the same digest
 over the complete output, including `dataset.json`. The opt-in large preset
 remains unmeasured. These runs generated local files only.
+
+#### Load retry verification
+
+**4C.4b.1** — Three trials per failure on isolated PostgreSQL 17.12, each with
+20 tables of 5,000 synthetic rows. One case held the period lock on another
+session. The other injected a serialization failure after the audit inserts
+and before commit. Both released locks before sleeping. Each run succeeded
+on attempt two with one committed correction. All 100,000 values matched,
+5,000 rows were replaced and 19 tables reused.
+
+| First attempt | Median scheduled wait | Median successful transaction | Median manager time | Reader samples |
+|---|---:|---:|---:|---:|
+| Period busy | 1,189 ms | 68.1 ms | 1,477.8 ms | 233 |
+| Forced rollback | 1,021 ms | 67.9 ms | 1,428.2 ms | 231 |
+
+Manager time includes preparation, contention checks and actual backoff.
+At a 20 ms target interval plus boundary reads, all 464 snapshots matched
+the old or new confirmation, period totals and two sampled tables. No reader
+errors, timeouts or lock waits were observed. A separate lost-acknowledgement
+test surfaced the committed load ID without retrying the replay.
+
+#### Isolated fixture publication
+
+**4E.2b.2a** — The small correction with seed 42 rejected B before A.
+Each command regenerated and validated both revisions and built both ZIPs.
+Publication includes connection setup and checking existing objects.
+
+| Command | Result | ZIP bytes | Preparation | Publication |
+|---|---|---:|---:|---:|
+| A | Published | 1,956,682 | 2,669 ms | 481 ms |
+| B | Published | 1,956,683 | 2,613 ms | 344 ms |
+| B again | No-op | 1,956,683 | 2,414 ms | 239 ms |
+
+Independent inspection found two raw archives, 40 manifests and matching
+Parquet objects with 200,000 accepted rows in total. This publication-only
+check left warehouse load history empty. Each timing is a single observation.
 
 ### Phase 2 — Validate Form D on real archives
 

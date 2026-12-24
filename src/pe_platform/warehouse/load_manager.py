@@ -1,17 +1,61 @@
 """Prepare outside the locks, then run one authoritative source-period plan."""
 from contextlib import contextmanager
+from dataclasses import dataclass
+from time import monotonic, sleep
+
+import psycopg
 
 from pe_platform import storage
 from pe_platform.warehouse.inputs import prepare_inputs
 from pe_platform.warehouse.loader import LoadResult, execute_load
 from pe_platform.warehouse.manager import manage_schema, try_schema_lock
 from pe_platform.warehouse.planner import PlanningError, Revision, plan_load
+from pe_platform.warehouse.retry import MAX_ATTEMPTS, Busy, backoff, retryable
 
-_MAX_PASSES = 3
 
-
-class LoadBusy(RuntimeError):
+class LoadBusy(Busy):
     """A schema change or another period writer prevented immediate acquisition."""
+
+
+@dataclass(frozen=True)
+class ManagedLoadResult(LoadResult):
+    source: str
+    period: str
+    revision: Revision
+    attempts: int
+    lock_conflicts: int
+    replans: int
+    retry_delay_ms: int
+    preparation_ms: float
+    elapsed_ms: float
+
+    @property
+    def retries(self) -> int:
+        return self.attempts - 1
+
+    @property
+    def rows_deleted(self) -> int:
+        return sum(a.rows_deleted for a in self.actions)
+
+    @property
+    def rows_copied(self) -> int:
+        return sum(a.rows_copied for a in self.actions)
+
+    @property
+    def tables_reused(self) -> int:
+        return sum(a.baseline.action.action == "reuse" for a in self.actions)
+
+    @property
+    def tables_replaced(self) -> int:
+        return sum(a.baseline.action.action == "replace" for a in self.actions)
+
+    @property
+    def tables_verified(self) -> int:
+        return len(self.actions)
+
+    @property
+    def verified_rows(self) -> int:
+        return sum(a.verified_rows for a in self.actions)
 
 
 @contextmanager
@@ -39,29 +83,59 @@ def _lock(conn, source: str, period: str) -> None:
 def manage_load(
     source: str, period: str, run_id: str, *, replay: Revision | None = None,
     statement_timeout_ms: int = 120_000,
-) -> LoadResult:
-    """Reprepare on input changes. Propagate contention and uncertain commits to the caller."""
+) -> ManagedLoadResult:
+    """Share three attempts across changing plans and transient database failures."""
     if not run_id.strip():
         raise ValueError("Period loading requires a run ID")
     if type(statement_timeout_ms) is not int or statement_timeout_ms <= 0:
         raise ValueError("Expected a positive statement timeout in milliseconds")
-    with _session(statement_timeout_ms) as conn:
-        plan = plan_load(conn, source, period, replay=replay)
-    for _ in range(_MAX_PASSES):
-        if plan.schema.issues:
-            raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
-        if plan.schema.actions:
-            # Only DDL is pinned here. Never promote an ordinary load to a replay.
-            manage_schema(source, period, run_id, replay=plan.incoming_revision)
-        with prepare_inputs(plan) as prepared, _session(statement_timeout_ms) as conn:
-            _lock(conn, source, period)
-            plan = plan_load(conn, source, period, replay=replay)
+    start = monotonic()
+    conflicts = replans = 0
+    delay = preparation = 0.0
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        phase = "preview"
+        try:
+            with _session(statement_timeout_ms) as conn:
+                plan = plan_load(conn, source, period, replay=replay)
             if plan.schema.issues:
                 raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
+            phase = "preparation"
             if plan.schema.actions:
-                continue
-            current = prepared.for_plan(plan)
-            if current is not None:
-                return execute_load(conn, current, run_id)
-        # The session and local files are gone before any new DDL or lake I/O.
-    raise PlanningError(f"{source}/{period}: load plan kept changing over {_MAX_PASSES} passes")
+                # DDL has its own retry budget. Pin only the schema target.
+                manage_schema(source, period, run_id, replay=plan.incoming_revision)
+            preparing = monotonic()
+            with prepare_inputs(plan) as prepared:
+                preparation += monotonic() - preparing
+                phase = "load"
+                with _session(statement_timeout_ms) as conn:
+                    _lock(conn, source, period)
+                    plan = plan_load(conn, source, period, replay=replay)
+                    if plan.schema.issues:
+                        raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
+                    current = None if plan.schema.actions else prepared.for_plan(plan)
+                    if current is None:
+                        replans += 1
+                        continue
+                    result = execute_load(conn, current, run_id)
+                    phase = "committed"
+            return ManagedLoadResult(
+                **vars(result), source=source, period=period, revision=plan.incoming_revision,
+                attempts=attempt, lock_conflicts=conflicts, replans=replans,
+                retry_delay_ms=round(delay * 1000), preparation_ms=preparation * 1000,
+                elapsed_ms=(monotonic() - start) * 1000,
+            )
+        except (LoadBusy, psycopg.Error) as exc:
+            # UncertainLoadCommit deliberately bypasses this handler. Never replay
+            # a successful transaction because session cleanup failed either.
+            if phase not in ("preview", "load") or not retryable(exc):
+                raise
+            if isinstance(exc, LoadBusy) or exc.sqlstate == "55P03":
+                conflicts += 1
+            if attempt == MAX_ATTEMPTS:
+                exc.add_note(f"{source}/{period}: {attempt} attempts, {conflicts} lock "
+                             f"conflicts, {replans} replans, {round(delay * 1000)} ms backoff")
+                raise
+            wait = backoff(attempt)
+            sleep(wait)
+            delay += wait
+    raise PlanningError(f"{source}/{period}: plan still changing after {MAX_ATTEMPTS} passes")

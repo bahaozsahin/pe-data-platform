@@ -165,6 +165,6 @@ def test_fail_closed():
     with pytest.raises(PlanningError, match="Partial"):
         manager._reconcile(CommitProgress(pending=(1, 2)), [{"change_id": 1}])
     for error in (errors.QueryCanceled, errors.CheckViolation, errors.InsufficientPrivilege):
-        assert not manager._retryable(error())
+        assert not manager.retryable(error())
     for error in (errors.SerializationFailure, errors.DeadlockDetected, errors.LockNotAvailable):
-        assert manager._retryable(error())
+        assert manager.retryable(error())

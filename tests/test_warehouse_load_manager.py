@@ -1,13 +1,15 @@
 """Coordinate real PostgreSQL sessions at deterministic points in a load."""
 from contextlib import contextmanager
 
+import psycopg
 import pyarrow as pa
 import pytest
-from psycopg import sql
+from psycopg import errors, sql
 
 from pe_platform import storage
 from pe_platform.warehouse import load_manager as manager
 from pe_platform.warehouse.load_manager import LoadBusy, manage_load
+from pe_platform.warehouse.loader import UncertainLoadCommit
 from pe_platform.warehouse.manager import try_schema_lock
 from pe_platform.warehouse.planner import PlanningError, dry_run
 
@@ -72,15 +74,19 @@ def test_locks_cover_replan_and_commit_without_blocking_other_periods(
 
 
 @pytest.mark.parametrize("schema", [True, False])
-def test_contention_closes_session_without_any_writes(connect, delivery, schema):
+def test_contention_closes_session_without_any_writes(connect, delivery, schema, monkeypatch):
     source = delivery("A", {"fund": OLD}).source
+    delays = []
+    monkeypatch.setattr(manager, "sleep", delays.append)
     with connect() as owner:
         if schema:
             assert try_schema_lock(owner, shared=False)
         else:
             manager._lock(owner, source, "01")
-        with pytest.raises(LoadBusy, match="schema busy" if schema else "period busy"):
+        with pytest.raises(LoadBusy, match="schema busy" if schema else "period busy") as exc:
             manage_load(source, "01", "blocked")
+        assert "3 attempts, 3 lock conflicts" in exc.value.__notes__[0]
+        assert len(delays) == 2 and 1 <= delays[0] <= 1.5 and 2 <= delays[1] <= 2.5
         assert dry_run(source, "01").outcome == "initial"
     with connect() as other:
         assert try_schema_lock(other, shared=False)
@@ -99,6 +105,7 @@ def test_new_publication_needs_ddl_and_fresh_files(connect, delivery, monkeypatc
     paths = _during_preparation(monkeypatch, publish)
     result = manage_load(first.source, "01", "latest")
     assert result.outcome == "initial" and len(paths) == 2
+    assert (result.attempts, result.replans, result.retry_delay_ms) == (2, 1, 0)
     assert all(not files["fund"].exists() for files in paths)
     with connect() as conn:
         table = sql.Identifier("bronze", first.source + "__fund")
@@ -178,3 +185,98 @@ def test_drift_during_download_stops_and_releases_both_locks(connect, delivery, 
     with connect() as other:
         assert try_schema_lock(other, shared=False)
         manager._lock(other, source, "01")
+
+
+def test_busy_then_replan_uses_one_budget(connect, delivery, monkeypatch):
+    source = delivery("A", {"fund": OLD}).source
+    delays = []
+    with connect() as owner:
+        manager._lock(owner, source, "01")
+
+        def release(delay):
+            delays.append(delay)
+            owner.close()
+            with connect() as other:
+                assert try_schema_lock(other, shared=False)
+                manager._lock(other, source, "01")
+            _during_preparation(monkeypatch, lambda: delivery("B", {"fund": NEW}))
+
+        monkeypatch.setattr(manager, "sleep", release)
+        result = manage_load(source, "01", "run")
+    assert (result.attempts, result.retries, result.lock_conflicts, result.replans) == (3, 2, 1, 1)
+    assert len(delays) == 1 and result.retry_delay_ms == round(delays[0] * 1000)
+    assert result.revision.version == "B" and result.rows_copied == result.verified_rows == 1
+    assert result.rows_deleted == result.tables_reused == 0
+    assert result.tables_verified == 1 and result.tables_replaced == 0
+    assert result.elapsed_ms >= result.preparation_ms + result.transaction_ms
+
+
+@pytest.mark.parametrize("error", [errors.DeadlockDetected, errors.SerializationFailure,
+                                  errors.LockNotAvailable, psycopg.OperationalError])
+def test_transient_failure_rolls_back_before_retry(delivery, monkeypatch, error):
+    from pe_platform.warehouse import audit
+
+    plan = delivery("A", {"fund": OLD})
+    record = audit.record_load
+    candidates = []
+
+    def interrupt(*args):
+        candidates.append(record(*args))
+        if len(candidates) == 1:
+            raise error()
+        return candidates[-1]
+
+    def backoff(_):
+        assert dry_run(plan.source, "01").warehouse_load_id is None
+
+    monkeypatch.setattr(audit, "record_load", interrupt)
+    monkeypatch.setattr(manager, "sleep", backoff)
+    result = manage_load(plan.source, "01", "retry", replay=plan.incoming_revision)
+    assert result.outcome == "replay" and result.load_id == candidates[1]
+    assert result.attempts == 2 and result.lock_conflicts == int(error is errors.LockNotAvailable)
+
+
+@pytest.mark.parametrize("failure", ["schema", "timeout", "ack", "cleanup"])
+def test_no_outer_retry_on_exhaustion_timeout_or_possible_commit(delivery, monkeypatch, failure):
+    plan = delivery("A", {"fund": OLD}, prepare=failure != "schema")
+    monkeypatch.setattr(manager, "sleep", lambda _: pytest.fail("unsafe retry"))
+    execute = manager.execute_load
+
+    def interrupt(conn, *args):
+        if failure == "timeout":
+            raise errors.QueryCanceled()
+        transaction = conn.transaction
+
+        @contextmanager
+        def lost_ack():
+            with transaction():
+                yield
+            raise psycopg.OperationalError("lost acknowledgement")
+
+        if failure == "ack":
+            monkeypatch.setattr(conn, "transaction", lost_ack)
+        return execute(conn, *args)
+
+    def exhausted(*args, **kwargs):
+        raise errors.LockNotAvailable()
+
+    session = manager._session
+
+    @contextmanager
+    def cleanup(*args):
+        with session(*args) as conn:
+            yield conn
+        if failure == "cleanup" and dry_run(plan.source, "01").warehouse_load_id:
+            raise psycopg.OperationalError("session cleanup")
+
+    monkeypatch.setattr(manager, "_session", cleanup)
+    monkeypatch.setattr(manager, "execute_load", interrupt)
+    monkeypatch.setattr(manager, "manage_schema", exhausted)
+    expected = {"schema": errors.LockNotAvailable, "timeout": errors.QueryCanceled,
+                "ack": UncertainLoadCommit, "cleanup": psycopg.OperationalError}
+    with pytest.raises(expected[failure]) as exc:
+        manage_load(plan.source, "01", "run", replay=plan.incoming_revision)
+    visible = dry_run(plan.source, "01").warehouse_load_id
+    assert bool(visible) == (failure in ("ack", "cleanup"))
+    if failure == "ack":
+        assert visible == exc.value.load_id
