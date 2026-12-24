@@ -24,7 +24,7 @@ def test_lock_budget_and_pinned_target(connect, source, monkeypatch):
     delays = []
     monkeypatch.setattr(manager, "sleep", delays.append)
     with connect() as owner:
-        assert owner.execute(manager._LOCK).fetchone()["acquired"]
+        assert manager.try_schema_lock(owner, shared=False)
         assert dry_run(source, "01").schema.status == "changes_required"
         with pytest.raises(SchemaBusy):
             manage_schema(source, "01", "blocked")
@@ -52,7 +52,7 @@ def test_reader_timeout_releases_lock_before_retry(connect, source, monkeypatch)
         reader.execute(sql.SQL("SELECT * FROM {}").format(sql.Identifier("bronze", source + "__fund")))
 
         def release(_):
-            assert reader.execute(manager._LOCK).fetchone()["acquired"]
+            assert manager.try_schema_lock(reader, shared=False)
             reader.close()
 
         monkeypatch.setattr(manager, "sleep", release)

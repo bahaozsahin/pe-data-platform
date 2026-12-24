@@ -43,7 +43,7 @@ def delivery(connect, monkeypatch):
     monkeypatch.setattr(storage, "s3_client", lambda: Mock(download_file=download))
     monkeypatch.setattr(storage, "bucket", lambda: "test")
 
-    def publish(version, tables, *, rejects=None):
+    def publish(version, tables, *, rejects=None, prepare=True):
         record = {"source": source, "file_name": "jan", "version": version, "period": "01"}
         entries = []
         for name, data in tables.items():
@@ -62,8 +62,9 @@ def delivery(connect, monkeypatch):
                 VALUES (%s,'jan',%s,'01','raw','zip',1,clock_timestamp())
             """, (source, version))
             storage.publish_bronze(conn, {**record, "bronze_at": None}, entries, "test")
-        with connect() as conn:
-            prepare_schema(conn, source, "01", "schema")
+        if prepare:
+            with connect() as conn:
+                prepare_schema(conn, source, "01", "schema")
         return dry_run(source, "01")
 
     return publish

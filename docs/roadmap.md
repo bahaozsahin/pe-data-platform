@@ -1,9 +1,9 @@
 # Roadmap
 
-**Phase 1 in progress.** [Atomic period loads](#atomic-load-verification) passed
-synthetic PostgreSQL checks. Next, implement locking and recovery in PR 4C.4
-alongside reproducible benchmark fixtures in PR 4E.2b. Real ADV deployment
-follows in 4C.5.
+**Phase 1 in progress.** [Locked replanning](#locked-load-verification) and
+[deterministic datasets](#benchmark-dataset-generation) passed isolated checks.
+Next, implement load retries and recovery in 4C.4b alongside isolated fixture
+publication in 4E.2b.2. Real ADV loading follows in 4C.5.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -107,11 +107,15 @@ when splitting a phase into PRs.
   and all table audit records. Roll back on any mismatch. Confirm identical
   reissues and reject-only changes without rewriting rows or changing their
   physical supplier. An ordinary no-op adds no audit records.
-- [ ] **4C.4** Prepare schemas and files outside the write transaction. Serialize
-  writers per source-period, take a shared schema lock and replan under lock.
-  Release locks and prepare again if inputs change. Prevent stale loads from
-  reversing a newer revision except on explicit replay. Bound retries and
-  reconcile uncertain commits by load ID on a fresh connection.
+- [x] **4C.4a** [Coordinate writers and replan under lock](architecture.md#load-locking-and-replanning).
+  Prepare schemas and files first. Share the schema lock, serialize each
+  source-period and recheck the latest target or pinned replay. Release locks
+  before preparing changed inputs. Bound the number of replanning passes.
+- [ ] **4C.4b** Share one bounded budget across replans and transient load
+  retries. Back off outside locks. Reacquire locks on a fresh session before
+  checking an uncertain commit by exact historical load ID, identity, actions
+  and suppliers, even if superseded. Allow a final read-only probe. Report
+  attempts, conflicts, replans, delays, recovered commits and timings.
 - [ ] **4C.5** Verify real ADV loads in isolated Dagster runs, starting with
   January and March, then covering all 11 months. Measure preparation, transaction
   and rerun times. Check counts, audit links and zero writes on unchanged reruns.
@@ -133,10 +137,13 @@ when splitting a phase into PRs.
 - [x] **4E.2a** Check physical and audited history in one reader snapshot.
   Distinguish unconfirmed, removed and empty tables. Verify original suppliers,
   period totals and first and last load IDs across commits and rollbacks.
-- [ ] **4E.2b** Generate deterministic datasets with configurable table sizes,
-  fixed seeds and equivalent starting snapshots. Include initial loads, unchanged
-  reruns, identical reissues, small and large corrections, reject-only changes,
-  schema evolution and replay.
+- [x] **4E.2b.1** [Generate deterministic local datasets](../scripts/benchmarks/README.md)
+  with configurable table sizes, seeds, manifests and expected actions for
+  initial loads, reruns, reissues, small and large corrections, reject changes,
+  column reorder and addition, empty and removed tables, and replay.
+- [ ] **4E.2b.2** Publish the generated objects in isolation. Establish independent
+  equivalent starting snapshots for each strategy. Verify content, indexes,
+  schemas and supplier history against the fixture before timing the workload.
 - [ ] **4E.2c** Compare selective loading with full-period replacement after the
   ADV deployment. Record dataset size, hardware, commit and repeated timings.
   Measure end-to-end duration, transaction time, rows deleted and copied, tables
@@ -334,6 +341,42 @@ one changed and one reused table with their audit and the period totals. All
 100 snapshots were valid, with zero audit mismatches, errors or timeouts.
 These timings include additional observer work compared with the writer-only
 checks above. They cannot isolate the cost of adding the audit.
+
+#### Locked load verification
+
+**4C.4a** — In three fresh PostgreSQL 17.12 trials, each with 20 synthetic
+tables of 5,000 rows, the test published C after B's file passed validation.
+The locked replan discarded B and prepared C outside the locks. Only A and C
+appeared in load history. Each correction deleted and copied 5,000 rows and
+reused 19 tables. All 100,000 values and 20 suppliers matched after each run.
+The unchanged rerun downloaded no files and added no audit records.
+
+The median data transaction took 81.0 ms for C and 3.1 ms for the no-op,
+excluding planning and preparation. A second session could lock another
+period or source, while same-period and exclusive schema requests failed
+immediately. At a 10 ms target interval plus boundary reads, all 147 samples
+of the changed table, one reused table and period audit totals matched A or C.
+No reader errors, timeouts or lock waits were observed.
+
+#### Benchmark dataset generation
+
+**4E.2b.1** — Fresh Docker processes with seed 42 generated an initial revision
+and, separately, a baseline plus a one-value correction. Times include writing
+Parquet and the index, excluding startup and digest verification. Peak RSS
+measures the generator process. Each row below describes one run.
+
+| Preset | Scenario | Rows across revisions | Parquet files | Parquet bytes | Time | Peak RSS |
+|---|---|---:|---:|---:|---:|---:|
+| Tiny | Initial | 500 | 5 | 25,119 | 0.015 s | 95.02 MiB |
+| Small | Initial | 100,000 | 20 | 1,734,003 | 0.932 s | 105.72 MiB |
+| Medium | Initial | 1,000,000 | 50 | 17,208,844 | 7.962 s | 118.48 MiB |
+| Tiny | Small correction | 1,000 | 10 | 50,441 | 0.032 s | 96.07 MiB |
+| Small | Small correction | 200,000 | 40 | 3,468,816 | 1.550 s | 106.75 MiB |
+| Medium | Small correction | 2,000,000 | 100 | 34,419,688 | 16.923 s | 117.21 MiB |
+
+Repeating the small correction took 1.699 s and produced the same digest
+over the complete output, including `dataset.json`. The opt-in large preset
+remains unmeasured. These runs generated local files only.
 
 ### Phase 2 — Validate Form D on real archives
 

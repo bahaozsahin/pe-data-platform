@@ -11,7 +11,15 @@ from pe_platform.warehouse.planner import PlanningError, Revision, latest_revisi
 from pe_platform.warehouse.prepare import CommitProgress, prepare_schema
 
 _ATTEMPTS = 3
-_LOCK = "SELECT pg_try_advisory_lock(hashtextextended('warehouse:bronze:schema', 0)) AS acquired"
+
+
+def try_schema_lock(conn, *, shared: bool) -> bool:
+    """Hold the bronze namespace for DDL (exclusive) or loading (shared) until close."""
+    query = (
+        "SELECT pg_try_advisory_lock_shared(hashtextextended(%s, 0)) AS acquired"
+        if shared else "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired"
+    )
+    return conn.execute(query, ("warehouse:bronze:schema",)).fetchone()["acquired"]
 
 
 class SchemaBusy(RuntimeError):
@@ -100,7 +108,7 @@ def manage_schema(
                 if probe:
                     conn.execute("SET default_transaction_read_only = on")
                 target = target or latest_revision(conn, source, period)
-                if not conn.execute(_LOCK).fetchone()["acquired"]:
+                if not try_schema_lock(conn, shared=False):
                     raise SchemaBusy(f"Bronze schema busy for {source}/{period}")
                 if progress.pending or progress.confirmed:
                     recovered += _reconcile(progress, _events(conn, source, target, run_id))

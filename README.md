@@ -276,8 +276,10 @@ Full reference: [docs/architecture.md](docs/architecture.md).
 
 - **[Revision history](docs/architecture.md#revision-history)** tracks each archive by source,
   filename and version. New downloads preserve the original SEC marker and Dagster run IDs
-  in `ops.ingestion_file`. The [period coordinator](docs/architecture.md#atomic-period-loads)
-  records successful loads and their physical suppliers in the same transaction.
+  in `ops.ingestion_file`. The [load manager](docs/architecture.md#load-locking-and-replanning)
+  rechecks the target under lock, then commits changes and supplier history together.
+  In a [concurrent publication test](docs/roadmap.md#locked-load-verification), a newer
+  delivery superseded the prepared files before any rows were written.
 - **[Table manifests](docs/architecture.md#revision-specific-publication)** publish new
   Parquet and reject files together per revision. Read `ops.current_bronze_revision`
   joined to `ops.bronze_table` on `(source, file_name, version)` for the current keys.

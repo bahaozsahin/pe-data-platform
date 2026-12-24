@@ -102,6 +102,20 @@ def test_no_lake_calls_for_skips_or_invalid_metadata(monkeypatch):
         pytest.fail("accepted blocked schema")
 
 
+def test_rebind_requires_the_exact_validated_input(lake):
+    objects, paths = lake
+    item = action("fund")
+    objects[item.parquet_key] = parquet(ROWS)
+    with prepare_inputs(plan(item)) as prepared:
+        for changes in ({"content_sha256": "different"}, {"expected_rows": 2},
+                        {"column_names": ("name", "id")}):
+            assert prepared.for_plan(plan(replace(item, **changes))) is None
+        assert prepared.for_plan(plan(item, action("extra"))) is None
+        assert prepared.for_plan(replace(plan(item), period="other")) is None
+        assert not prepared.for_plan(plan()).files
+        assert len(paths) == 1
+
+
 @pytest.mark.parametrize("bad,error", [
     (b"not parquet", "unreadable"),
     (parquet(ROWS.slice(0, 2)), "expected 3 rows"),
