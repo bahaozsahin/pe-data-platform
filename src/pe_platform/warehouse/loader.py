@@ -1,5 +1,5 @@
 """One period transaction on an idle session owned by the caller."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic_ns
 
 import psycopg
@@ -7,12 +7,16 @@ from psycopg.pq import TransactionStatus
 
 from pe_platform.warehouse import audit, writer
 from pe_platform.warehouse.inputs import PreparedInputs
-from pe_platform.warehouse.planner import Outcome, PlanningError
+from pe_platform.warehouse.planner import LoadPlan, Outcome, PlanningError
 
 
 @dataclass
 class LoadCommitProgress:
-    pending_load_id: int | None = None
+    pending: "PendingLoad | None" = None
+
+    @property
+    def pending_load_id(self) -> int | None:
+        return self.pending.load_id if self.pending else None
 
 
 class UncertainLoadCommit(RuntimeError):
@@ -28,7 +32,15 @@ class LoadResult:
     actions: tuple[writer.TableWriteResult, ...]
     writer_ms: float
     audit_ms: float
-    transaction_ms: float
+    transaction_ms: float | None
+
+
+@dataclass(frozen=True)
+class PendingLoad:
+    load_id: int
+    run_id: str
+    plan: LoadPlan
+    result: LoadResult
 
 
 def execute_load(
@@ -54,7 +66,12 @@ def execute_load(
             if plan.outcome != "noop":
                 load_id = audit.record_load(conn, plan, results, run_id)
             finished = monotonic_ns()
-            progress.pending_load_id = load_id
+            result = LoadResult(
+                plan.outcome, load_id, results, (auditing - writing) / 1e6,
+                (finished - auditing) / 1e6 if load_id is not None else 0.0, None,
+            )
+            if load_id is not None:
+                progress.pending = PendingLoad(load_id, run_id, plan, result)
     except psycopg.Error as exc:
         # A server rejection (including a deferred constraint) is a known failure.
         state = exc.sqlstate
@@ -62,12 +79,8 @@ def execute_load(
             not state or state.startswith("08") or state in {"40003", "57P01", "57P02", "57P03"}
         ):
             raise UncertainLoadCommit(progress.pending_load_id) from exc
-        progress.pending_load_id = None
+        progress.pending = None
         raise
 
-    progress.pending_load_id = None
-    return LoadResult(
-        plan.outcome, load_id, results, (auditing - writing) / 1e6,
-        (finished - auditing) / 1e6 if load_id is not None else 0.0,
-        (monotonic_ns() - start) / 1e6,
-    )
+    progress.pending = None
+    return replace(result, transaction_ms=(monotonic_ns() - start) / 1e6)

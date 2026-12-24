@@ -430,7 +430,7 @@ insertion. Monotonic elapsed times separate writing and reconciliation from
 archive checks and audit SQL. Total transaction time includes commit. If the
 commit acknowledgement is lost, retain the candidate load ID and raise
 `UncertainLoadCommit`. Reusing unresolved progress blocks another attempt.
-Fresh-session reconciliation of uncertain commits belongs to PR 4C.4b.2.
+The [load manager](#uncertain-load-commits) resolves this exception on a fresh session.
 
 ### Load locking and replanning
 
@@ -468,19 +468,46 @@ attempt and restarts immediately. For advisory contention, physical lock timeout
 deadlock, serialization failure or a recognized transient connection error,
 close both contexts before waiting. After attempt one wait one second, after
 attempt two wait two seconds, each with up to 500 ms of jitter. Start each
-attempt from a fresh preview and retain any explicit replay target.
+write attempt from a fresh preview and retain any explicit replay target.
 
 The schema manager owns its own budget. An exhausted DDL operation, invalid
 input, schema drift, cancellation, statement timeout or constraint failure
-stops the load. Never retry an uncertain commit or a cleanup failure after
-success. Keep the candidate load ID for investigation if acknowledgement
-was lost. There is no automatic recovery probe yet.
+stops the load. A cleanup error after acknowledged success never triggers
+another write. A missing acknowledgement requires reconciliation first.
 
 `ManagedLoadResult` retains the final transaction's actions, timings and ID.
 It adds the selected revision, attempts, conflicts, forced replans, scheduled
 backoff, cumulative file preparation time and total elapsed time. Row and
 table counters cover the successful attempt only. A no-op verifies metadata
 and reports zero physical work. See [retry measurements](roadmap.md#load-retry-verification).
+
+### Uncertain load commits
+
+Before leaving the transaction, keep the candidate ID, run ID, locked plan,
+verified actions and completed stage timings in memory. On a lost reply,
+close the failed session. Begin the next attempt with a [read-only probe](../src/pe_platform/warehouse/recovery.py)
+on a fresh connection. Reacquire both locks **before** taking the repeatable
+read snapshot so an unfinished transaction cannot look like a rollback.
+
+Look up the exact historical load ID. Match the source, period, archive,
+run, reason, totals and predecessor in warehouse completion order. Check
+every table's action, reason, counts, writes, supplier and recorded duration.
+
+| Evidence | Decision |
+|---|---|
+| Matching and still current | Recheck physical counts and lineage, then return the original result. |
+| Matching but superseded | Report both load IDs. Leave the successor's rows intact. |
+| Absent under lock | Clear the candidate and replan if an execution attempt remains. |
+| Conflicting audit or physical evidence | Fail immediately for investigation. |
+| Probe cannot establish the outcome | Retain the ID in the error after bounded retries. |
+
+The three attempts include recovery. A remaining candidate permits one
+final read-only probe. Proven absence then raises `LoadNotCommitted`.
+Unavailable evidence raises `UnresolvedLoadCommit`. Neither permits a fourth
+write. Report probe count and elapsed time, recovery status, the observed
+current ID and supersession. A recovered load has unknown `transaction_ms`
+because the client missed commit completion. [Tests](roadmap.md#commit-recovery-verification)
+cover a surviving worker. A process crash loses the in-memory candidate.
 
 ### Measuring warehouse writes
 
@@ -517,7 +544,19 @@ their actual sizes and digests. Bare empty fields represent NULL and quoted
 empty fields represent empty text. The SEC parser conflates them, so upload
 validated Parquet and rejects directly. Commit ingestion and manifest rows
 together after uploading the objects. For corrections, load A before publishing
-B. PR 4E.2b.2b will establish and compare independent warehouse baselines.
+B. [Baseline preparation](roadmap.md#benchmark-baseline-preparation) holds the
+fixture lock across the sequence. Resume only from a valid prefix of the
+scenario. Check publication order, registered objects, committed actions,
+original suppliers, physical counts and lineage before advancing. Use the
+production load manager for prerequisites and compare the pending plan to
+the generator's expected actions and write counts.
+
+Leave the last workload pending. Initial loads start without bronze tables.
+Unchanged reruns start with A loaded. Corrections and reissues start with A
+loaded and B published, including any outstanding column addition. Replay
+starts with B loaded and A requested explicitly. A prepared report does
+not certify value-level equivalence. Independent checksum and fingerprint
+comparison follows in PR 4E.2b.2b.2.
 
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back
@@ -718,6 +757,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Commit DDL, audit events and verification per physical table | Release locks as each table finishes and resume from committed evidence. Regular index creation shares the transaction. | Index builds on populated tables cause unacceptable write delays. |
 | Serialize schema managers on one session lock | Keep coordination across table commits and reconcile uncertain outcomes before another write. | Independent sources experience sustained schema contention. |
 | Share the schema lock and serialize warehouse writers by source and period | Replan against committed history without delaying lake publication or holding locks during downloads. | A consumer requires freshness through commit or concurrent loads starve DDL. |
+| Resolve lost commit replies by historical ID under lock | Recover a confirmed replay even after another load supersedes it. | Recovery must survive worker termination and needs durable request identity. |
 | Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |

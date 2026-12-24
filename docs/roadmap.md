@@ -1,9 +1,9 @@
 # Roadmap
 
-**Phase 1 in progress.** [Load retries](#load-retry-verification) and
-[fixture publication](#isolated-fixture-publication) passed isolated checks.
-Next, reconcile uncertain commits in 4C.4b.2 alongside equivalent warehouse
-baselines in 4E.2b.2b. Real ADV loading follows in 4C.5.
+**Phase 1 in progress.** [Commit recovery](#commit-recovery-verification) and
+[baseline preparation](#benchmark-baseline-preparation) passed isolated checks.
+Next, load the first real ADV periods in 4C.5a alongside independent
+baseline verification in 4E.2b.2b.2.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -114,14 +114,15 @@ when splitting a phase into PRs.
 - [x] **4C.4b.1** [Bound retries and report execution metadata](architecture.md#load-retries-and-execution-metadata).
   Share three attempts across replans and transient load failures. Back off
   outside locks. Report attempts, conflicts, replans, delays, work and timings.
-  Stop on uncertain commits.
-- [ ] **4C.4b.2** Reacquire locks on a fresh session before
+  Never repeat a write with an unresolved outcome.
+- [x] **4C.4b.2** [Reacquire locks on a fresh session](architecture.md#uncertain-load-commits) before
   checking an uncertain commit by exact historical load ID, identity, actions
   and suppliers, even if superseded. Allow a final read-only probe. Report
   recovered outcomes separately and leave unavailable timings null.
-- [ ] **4C.5** Verify real ADV loads in isolated Dagster runs, starting with
-  January and March, then covering all 11 months. Measure preparation, transaction
-  and rerun times. Check counts, audit links and zero writes on unchanged reruns.
+- [ ] **4C.5a** Load January and March ADV in isolation. Check counts, audit
+  links, preparation and transaction times, and zero writes on unchanged reruns.
+- [ ] **4C.5b** Extend deployment checks to all 11 months in isolated Dagster
+  runs. Verify cross-period preservation and report end-to-end timings.
 
 ##### PR 4D — Integrity and recovery
 
@@ -150,9 +151,12 @@ when splitting a phase into PRs.
 - [x] **4E.2b.2a** [Publish individual revisions](../scripts/benchmarks/README.md)
   to an isolated database and lake. Validate the fixture, construct deterministic
   ZIPs and verify existing evidence before accepting an ordered repeat.
-- [ ] **4E.2b.2b** Establish scenario-specific, independent
-  equivalent starting snapshots for each strategy. Verify content, indexes,
-  schemas and supplier history against the fixture before timing the workload.
+- [x] **4E.2b.2b.1** [Prepare scenario prerequisites](../scripts/benchmarks/README.md)
+  and resume valid partial setups. Check counts, suppliers and the remaining
+  plan. Leave the final operation and its required DDL pending.
+- [ ] **4E.2b.2b.2** Independently verify each baseline against its fixture.
+  Recompute physical checksums, inspect schemas and indexes, normalize audit
+  and supplier identities, then compare versioned reports before timing.
 - [ ] **4E.2c** Compare selective loading with full-period replacement after the
   ADV deployment. Record dataset size, hardware, commit and repeated timings.
   Measure end-to-end duration, transaction time, rows deleted and copied, tables
@@ -422,6 +426,46 @@ Publication includes connection setup and checking existing objects.
 Independent inspection found two raw archives, 40 manifests and matching
 Parquet objects with 200,000 accepted rows in total. This publication-only
 check left warehouse load history empty. Each timing is a single observation.
+
+#### Commit recovery verification
+
+**4C.4b.2** — Three trials per scenario on isolated PostgreSQL 17.12. Each
+used 20 synthetic tables with 5,000 rows each. The test injected a client
+error immediately before or after a real commit. Before commit, PostgreSQL
+rolled back and the manager confirmed absence before writing again. After
+commit, it recovered the original ID without repeating the operation.
+
+| Interruption | Median probe | Median manager time | Reader samples |
+|---|---:|---:|---:|
+| Correction before commit | 16.9 ms | 665.3 ms | 125 |
+| Correction after commit | 38.2 ms | 275.3 ms | 55 |
+| Explicit replay after commit | 35.7 ms | 274.7 ms | 57 |
+
+All nine runs used one probe and committed the requested operation once.
+Independent reads matched all 100,000 values. At a 20 ms target interval
+plus boundary reads, all 237 samples matched the allowed confirmations,
+period totals and two selected tables. No reader errors, timeouts or lock
+waits were observed. Probe time includes reconnection and locking. The
+tests simulated lost replies within a surviving worker.
+
+#### Benchmark baseline preparation
+
+**4E.2b.2b.1** — All 11 tiny scenarios (five tables of 100 rows in A)
+prepared in independent projects. Repeating each setup published and loaded
+nothing. One correction resumed from an already published A. Replay left
+B loaded with A pending. Schema addition left one column change pending.
+Trying to prepare an already executed identical reissue failed as expected.
+
+| One-value correction | Rows in A | Setup | Load A within setup | Unchanged repeat |
+|---|---:|---:|---:|---:|
+| Small | 100,000 | 4.430 s | 1.173 s | 2.959 s |
+| Medium | 1,000,000 | 31.857 s | 7.418 s | 25.448 s |
+
+These are single setup observations with concurrent Docker activity. Both
+repeats spent zero time loading. The tiny and medium checks preceded the
+additional schema check before publishing B. The small run includes it.
+Setup includes regenerating the fixture and checking stored evidence.
+Exclude these times from the eventual comparison of load strategies.
 
 ### Phase 2 — Validate Form D on real archives
 
