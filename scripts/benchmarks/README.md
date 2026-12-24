@@ -60,8 +60,8 @@ bench exec -T dagster-webserver python scripts/benchmarks/fixtures.py \
 
 To publish B, repeat the last command with `--revision B` after A. Allow
 the baseline loader to load A first when testing a correction. This tool
-only publishes to the lake and ingestion ledger. Baseline loading and
-equivalence checks follow separately. Stop the project with `bench down`.
+only publishes to the lake and ingestion ledger. For baseline loading use
+the command below instead. Stop the project with `bench down`.
 Volumes persist. Use a different project for an independent trial.
 
 The target must start with `pe-verify-bench-` and match the PostgreSQL cluster
@@ -80,6 +80,39 @@ validated Parquet and rejects directly, then commits the archive and manifests
 together. `prepare_ms` covers validation and ZIP creation for all revisions.
 `publish_ms` covers the connection, destination checks, uploads and commit.
 Exclude both from loader timings.
+
+## Prepare a scenario baseline
+
+Use a dedicated project and dataset as above. Run this command after generation,
+before any manual publication or workload. Keep other writers out of the project.
+
+```bash
+bench exec -T dagster-webserver python scripts/benchmarks/baseline.py prepare \
+  --target "$target" --dataset /tmp/run
+```
+
+Preparation holds the fixture publisher lock, resumes from committed setup steps
+and uses the warehouse load manager for each prerequisite. The last scenario
+step is only planned. In particular, schema changes for B stay pending.
+
+| Scenario | Published | Loaded | Pending workload |
+|---|---|---|---|
+| Initial | A | None | Load A into an empty schema |
+| Unchanged | A | A | Ordinary rerun |
+| Replay | A, B | A, B | Explicitly replay A against B |
+| All other scenarios | A, B | A | Process B |
+
+Run the same command again to resume or recheck an existing baseline.
+The JSON response lists only newly published and loaded revisions. A complete
+rerun returns `unchanged` with both lists empty. `load_ms` sums load manager
+times. `elapsed_ms` includes validation, publication, loads and planning.
+Exclude setup from workload measurements.
+
+The command checks archive order, committed actions, original supplier IDs,
+physical counts and lineage, and the pending plan. It refuses unexpected history,
+including B published before loading A. Use a fresh project if setup fails
+because of conflicting evidence or orphaned objects. A prepared baseline still
+needs independent value checksums and comparison with its peer in PR 4E.2b.2b.2.
 
 ## Observe PostgreSQL
 

@@ -6,7 +6,8 @@ import io
 import json
 import os
 import re
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -128,12 +129,34 @@ def _publish(conn, client, bucket, root, rev):
                                "synthetic")
 
 
-def publish(dataset, target, revision):
-    start = monotonic()
+@dataclass
+class Destination:
+    conn: object
+    client: object
+    target: str
+    root: Path
+    index: dict
+    count: int
+    prepared: float
+
+    def register(self, label):
+        revisions = self.index["revisions"]
+        number = list(revisions).index(label)
+        if self.count < number:
+            raise ValueError("Publish revision A first")
+        if self.count > number:
+            return False
+        _publish(self.conn, self.client, self.target, self.root, revisions[label])
+        self.count += 1
+        return True
+
+
+@contextmanager
+def destination(dataset, target):
+    """Hold the fixture lock through all publications and baseline load steps."""
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "validated"
         indexed = _validate(Path(dataset), root)
-        selected = indexed[revision]
         revisions = list(indexed.values())
         for rev in revisions:
             rev.update(_archive(root, rev))
@@ -146,11 +169,17 @@ def publish(dataset, target, revision):
                     raise ValueError("Unrelated lake buckets")
             with closing(storage.s3()) as client:
                 count = _check_state(conn, client, target, root, revisions)
-                if count < revisions.index(selected):
-                    raise ValueError("Publish revision A first")
-                fresh = count == revisions.index(selected)
-                if fresh:
-                    _publish(conn, client, target, root, selected)
+                index = json.loads((root / "dataset.json").read_bytes())
+                index["revisions"] = indexed
+                yield Destination(conn, client, target, root, index, count, prepared)
+
+
+def publish(dataset, target, revision):
+    start = monotonic()
+    with destination(dataset, target) as dest:
+        selected = dest.index["revisions"][revision]
+        prepared = dest.prepared
+        fresh = dest.register(revision)
     return {
         "status": "published" if fresh else "noop", "source": selected["source"],
         "version": selected["version"], "raw_bytes": selected["size_bytes"],
