@@ -279,7 +279,9 @@ Full reference: [docs/architecture.md](docs/architecture.md).
   in `ops.ingestion_file`. The [load manager](docs/architecture.md#load-locking-and-replanning)
   rechecks the target under lock, then commits changes and supplier history together.
   [Bounded retries](docs/architecture.md#load-retries-and-execution-metadata)
-  release locks before waiting and stop on an uncertain commit.
+  release locks before waiting. If the commit reply is lost, the manager
+  [checks historical evidence](docs/architecture.md#uncertain-load-commits)
+  before allowing another write.
   In a [concurrent publication test](docs/roadmap.md#locked-load-verification), a newer
   delivery superseded the prepared files before any rows were written.
 - **[Table manifests](docs/architecture.md#revision-specific-publication)** publish new

@@ -7,14 +7,24 @@ import psycopg
 
 from pe_platform import storage
 from pe_platform.warehouse.inputs import prepare_inputs
-from pe_platform.warehouse.loader import LoadResult, execute_load
+from pe_platform.warehouse.loader import (
+    LoadCommitProgress,
+    LoadResult,
+    UncertainLoadCommit,
+    execute_load,
+)
 from pe_platform.warehouse.manager import manage_schema, try_schema_lock
 from pe_platform.warehouse.planner import PlanningError, Revision, plan_load
+from pe_platform.warehouse.recovery import UnresolvedLoadCommit, reconcile_commit
 from pe_platform.warehouse.retry import MAX_ATTEMPTS, Busy, backoff, retryable
 
 
 class LoadBusy(Busy):
     """A schema change or another period writer prevented immediate acquisition."""
+
+
+class LoadNotCommitted(RuntimeError):
+    """The last candidate was absent after the execution budget was exhausted."""
 
 
 @dataclass(frozen=True)
@@ -28,6 +38,14 @@ class ManagedLoadResult(LoadResult):
     retry_delay_ms: int
     preparation_ms: float
     elapsed_ms: float
+    recovery_probes: int
+    recovery_ms: float
+    recovered_commit: bool
+    current_load_id: int | None
+
+    @property
+    def superseded(self) -> bool:
+        return self.recovered_commit and self.current_load_id != self.load_id
 
     @property
     def retries(self) -> int:
@@ -92,9 +110,34 @@ def manage_load(
     start = monotonic()
     conflicts = replans = 0
     delay = preparation = 0.0
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        phase = "preview"
+    progress = LoadCommitProgress()
+    probes = 0
+    recovery = 0.0
+    recovered = False
+    for attempt in range(1, MAX_ATTEMPTS + 2):
+        phase = "recovery"
         try:
+            if pending := progress.pending:
+                probes += 1
+                probing = monotonic()
+                try:
+                    with _session(statement_timeout_ms) as conn:
+                        conn.execute("SET default_transaction_read_only = on")
+                        _lock(conn, source, period)
+                        current_id = reconcile_commit(conn, pending)
+                finally:
+                    recovery += monotonic() - probing
+                if current_id is not None:
+                    result, plan = pending.result, pending.plan
+                    recovered = True
+                    break
+                progress.pending = None
+                if attempt > MAX_ATTEMPTS:
+                    raise LoadNotCommitted(f"Load {pending.load_id} did not commit")
+            if attempt > MAX_ATTEMPTS:
+                raise PlanningError(f"{source}/{period}: plan still changing after "
+                                    f"{MAX_ATTEMPTS} passes")
+            phase = "preview"
             with _session(statement_timeout_ms) as conn:
                 plan = plan_load(conn, source, period, replay=replay)
             if plan.schema.issues:
@@ -116,26 +159,34 @@ def manage_load(
                     if current is None:
                         replans += 1
                         continue
-                    result = execute_load(conn, current, run_id)
+                    result = execute_load(conn, current, run_id, progress=progress)
                     phase = "committed"
-            return ManagedLoadResult(
-                **vars(result), source=source, period=period, revision=plan.incoming_revision,
-                attempts=attempt, lock_conflicts=conflicts, replans=replans,
-                retry_delay_ms=round(delay * 1000), preparation_ms=preparation * 1000,
-                elapsed_ms=(monotonic() - start) * 1000,
-            )
+            current_id = result.load_id or plan.warehouse_load_id
+            break
+        except UncertainLoadCommit:
+            if progress.pending is None:
+                raise
+            continue  # Probe immediately, before any new preparation or write.
         except (LoadBusy, psycopg.Error) as exc:
-            # UncertainLoadCommit deliberately bypasses this handler. Never replay
-            # a successful transaction because session cleanup failed either.
-            if phase not in ("preview", "load") or not retryable(exc):
+            if progress.pending and (attempt > MAX_ATTEMPTS or not retryable(exc)):
+                raise UnresolvedLoadCommit(progress.pending) from exc
+            if phase in ("preparation", "committed") or not retryable(exc):
                 raise
             if isinstance(exc, LoadBusy) or exc.sqlstate == "55P03":
                 conflicts += 1
             if attempt == MAX_ATTEMPTS:
+                if progress.pending:
+                    continue  # One final read-only probe, never another write.
                 exc.add_note(f"{source}/{period}: {attempt} attempts, {conflicts} lock "
                              f"conflicts, {replans} replans, {round(delay * 1000)} ms backoff")
                 raise
             wait = backoff(attempt)
             sleep(wait)
             delay += wait
-    raise PlanningError(f"{source}/{period}: plan still changing after {MAX_ATTEMPTS} passes")
+    return ManagedLoadResult(
+        **vars(result), source=source, period=period, revision=plan.incoming_revision,
+        attempts=min(attempt, MAX_ATTEMPTS), lock_conflicts=conflicts, replans=replans,
+        retry_delay_ms=round(delay * 1000), preparation_ms=preparation * 1000,
+        elapsed_ms=(monotonic() - start) * 1000, recovery_probes=probes,
+        recovery_ms=recovery * 1000, recovered_commit=recovered, current_load_id=current_id,
+    )

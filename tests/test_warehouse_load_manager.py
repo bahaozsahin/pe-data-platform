@@ -9,7 +9,6 @@ from psycopg import errors, sql
 from pe_platform import storage
 from pe_platform.warehouse import load_manager as manager
 from pe_platform.warehouse.load_manager import LoadBusy, manage_load
-from pe_platform.warehouse.loader import UncertainLoadCommit
 from pe_platform.warehouse.manager import try_schema_lock
 from pe_platform.warehouse.planner import PlanningError, dry_run
 
@@ -57,10 +56,10 @@ def test_locks_cover_replan_and_commit_without_blocking_other_periods(
 
     execute = manager.execute_load
 
-    def commit(conn, *args):
+    def commit(conn, *args, **kwargs):
         assert conn is sessions[-1]
         assert conn.execute("SHOW statement_timeout").fetchone()["statement_timeout"] == "45s"
-        result = execute(conn, *args)
+        result = execute(conn, *args, **kwargs)
         check_locks()
         return result
 
@@ -236,26 +235,16 @@ def test_transient_failure_rolls_back_before_retry(delivery, monkeypatch, error)
     assert result.attempts == 2 and result.lock_conflicts == int(error is errors.LockNotAvailable)
 
 
-@pytest.mark.parametrize("failure", ["schema", "timeout", "ack", "cleanup"])
+@pytest.mark.parametrize("failure", ["schema", "timeout", "cleanup"])
 def test_no_outer_retry_on_exhaustion_timeout_or_possible_commit(delivery, monkeypatch, failure):
     plan = delivery("A", {"fund": OLD}, prepare=failure != "schema")
     monkeypatch.setattr(manager, "sleep", lambda _: pytest.fail("unsafe retry"))
     execute = manager.execute_load
 
-    def interrupt(conn, *args):
+    def interrupt(conn, *args, **kwargs):
         if failure == "timeout":
             raise errors.QueryCanceled()
-        transaction = conn.transaction
-
-        @contextmanager
-        def lost_ack():
-            with transaction():
-                yield
-            raise psycopg.OperationalError("lost acknowledgement")
-
-        if failure == "ack":
-            monkeypatch.setattr(conn, "transaction", lost_ack)
-        return execute(conn, *args)
+        return execute(conn, *args, **kwargs)
 
     def exhausted(*args, **kwargs):
         raise errors.LockNotAvailable()
@@ -273,10 +262,8 @@ def test_no_outer_retry_on_exhaustion_timeout_or_possible_commit(delivery, monke
     monkeypatch.setattr(manager, "execute_load", interrupt)
     monkeypatch.setattr(manager, "manage_schema", exhausted)
     expected = {"schema": errors.LockNotAvailable, "timeout": errors.QueryCanceled,
-                "ack": UncertainLoadCommit, "cleanup": psycopg.OperationalError}
-    with pytest.raises(expected[failure]) as exc:
+                "cleanup": psycopg.OperationalError}
+    with pytest.raises(expected[failure]):
         manage_load(plan.source, "01", "run", replay=plan.incoming_revision)
     visible = dry_run(plan.source, "01").warehouse_load_id
-    assert bool(visible) == (failure in ("ack", "cleanup"))
-    if failure == "ack":
-        assert visible == exc.value.load_id
+    assert bool(visible) == (failure == "cleanup")
