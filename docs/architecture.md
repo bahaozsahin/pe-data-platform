@@ -430,7 +430,7 @@ insertion. Monotonic elapsed times separate writing and reconciliation from
 archive checks and audit SQL. Total transaction time includes commit. If the
 commit acknowledgement is lost, retain the candidate load ID and raise
 `UncertainLoadCommit`. Reusing unresolved progress blocks another attempt.
-Fresh-session recovery and retries belong to PR 4C.4b.
+Fresh-session reconciliation of uncertain commits belongs to PR 4C.4b.2.
 
 ### Load locking and replanning
 
@@ -458,9 +458,29 @@ but always compares against the current warehouse load and physical suppliers.
 - Bind only the files needed by the fresh plan. Match source, period, revision,
   table, key, ordered columns, row count, checksum version and digest.
 - If DDL or different files are needed, close the session and discard the
-  temporary files before preparing again. Stop after three changing plans.
-- Drift, contention (`LoadBusy`) and uncertain commits propagate immediately
-  from the load attempt. The schema manager retains its own retry policy.
+  temporary files before preparing again.
+
+### Load retries and execution metadata
+
+The [retry policy](../src/pe_platform/warehouse/retry.py) gives the load manager
+three attempts total. A changed plan requiring new preparation consumes one
+attempt and restarts immediately. For advisory contention, physical lock timeout,
+deadlock, serialization failure or a recognized transient connection error,
+close both contexts before waiting. After attempt one wait one second, after
+attempt two wait two seconds, each with up to 500 ms of jitter. Start each
+attempt from a fresh preview and retain any explicit replay target.
+
+The schema manager owns its own budget. An exhausted DDL operation, invalid
+input, schema drift, cancellation, statement timeout or constraint failure
+stops the load. Never retry an uncertain commit or a cleanup failure after
+success. Keep the candidate load ID for investigation if acknowledgement
+was lost. There is no automatic recovery probe yet.
+
+`ManagedLoadResult` retains the final transaction's actions, timings and ID.
+It adds the selected revision, attempts, conflicts, forced replans, scheduled
+backoff, cumulative file preparation time and total elapsed time. Row and
+table counters cover the successful attempt only. A no-op verifies metadata
+and reports zero physical work. See [retry measurements](roadmap.md#load-retry-verification).
 
 ### Measuring warehouse writes
 
@@ -483,8 +503,21 @@ archives one table at a time. A fixed seed, format version and table sizes defin
 the baseline. Each scenario describes its own expected actions, writes and
 one-based supplier steps independently of the planner. Compare logical manifests
 and ordered columns across runs. `dataset.json` is written last alongside
-revision-specific Parquet and rejects. PR 4E.2b.2 will publish equivalent
-starting states in isolation before the strategy comparison in 4E.2c.
+revision-specific Parquet and rejects.
+
+PR 4E.2b.2a publishes one revision at a time in a dedicated Compose project
+with separate database and lake volumes. The target must match the cluster
+name and bucket. Serialize fixture publishers, verify existing history and
+object bytes, and reject unrelated or partially registered data. A matching
+repeat is a no-op. Preserve interrupted environments for inspection.
+
+Regenerate the scenario and check the local index and files before upload.
+Build reproducible UTF-8 CSV ZIPs with fixed member timestamps and record
+their actual sizes and digests. Bare empty fields represent NULL and quoted
+empty fields represent empty text. The SEC parser conflates them, so upload
+validated Parquet and rejects directly. Commit ingestion and manifest rows
+together after uploading the objects. For corrections, load A before publishing
+B. PR 4E.2b.2b will establish and compare independent warehouse baselines.
 
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back

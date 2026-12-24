@@ -278,6 +278,8 @@ Full reference: [docs/architecture.md](docs/architecture.md).
   filename and version. New downloads preserve the original SEC marker and Dagster run IDs
   in `ops.ingestion_file`. The [load manager](docs/architecture.md#load-locking-and-replanning)
   rechecks the target under lock, then commits changes and supplier history together.
+  [Bounded retries](docs/architecture.md#load-retries-and-execution-metadata)
+  release locks before waiting and stop on an uncertain commit.
   In a [concurrent publication test](docs/roadmap.md#locked-load-verification), a newer
   delivery superseded the prepared files before any rows were written.
 - **[Table manifests](docs/architecture.md#revision-specific-publication)** publish new

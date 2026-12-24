@@ -1,7 +1,6 @@
 """Serialize bronze schema preparation and reconcile commits on fresh sessions."""
 from collections import Counter
 from dataclasses import dataclass
-from random import uniform
 from time import monotonic, sleep
 
 import psycopg
@@ -9,8 +8,7 @@ import psycopg
 from pe_platform import storage
 from pe_platform.warehouse.planner import PlanningError, Revision, latest_revision, plan_load
 from pe_platform.warehouse.prepare import CommitProgress, prepare_schema
-
-_ATTEMPTS = 3
+from pe_platform.warehouse.retry import MAX_ATTEMPTS, Busy, backoff, retryable
 
 
 def try_schema_lock(conn, *, shared: bool) -> bool:
@@ -22,7 +20,7 @@ def try_schema_lock(conn, *, shared: bool) -> bool:
     return conn.execute(query, ("warehouse:bronze:schema",)).fetchone()["acquired"]
 
 
-class SchemaBusy(RuntimeError):
+class SchemaBusy(Busy):
     """Another schema manager holds the session lock."""
 
 
@@ -76,17 +74,6 @@ def _reconcile(progress: CommitProgress, events) -> bool:
     return bool(found)
 
 
-def _retryable(exc):
-    if isinstance(exc, SchemaBusy):
-        return True
-    if exc.sqlstate is None:
-        return isinstance(exc, psycopg.OperationalError)
-    return exc.sqlstate in {
-        "55P03", "40001", "40P01",  # lock timeout, serialization failure, deadlock
-        "08000", "08001", "08003", "08006", "08007", "40003", "57P01", "57P03",
-    }
-
-
 def manage_schema(
     source: str, period: str, run_id: str, *, replay: Revision | None = None,
 ) -> SchemaResult:
@@ -98,8 +85,8 @@ def manage_schema(
     target = replay
     conflicts = recovered = 0
     delay = 0.0
-    for attempt in range(1, _ATTEMPTS + 2):
-        probe = attempt > _ATTEMPTS
+    for attempt in range(1, MAX_ATTEMPTS + 2):
+        probe = attempt > MAX_ATTEMPTS
         try:
             with storage.warehouse(connect_timeout=5) as conn:
                 conn.autocommit = True
@@ -124,17 +111,17 @@ def manage_schema(
         except (SchemaBusy, psycopg.Error) as exc:
             if isinstance(exc, SchemaBusy) or getattr(exc, "sqlstate", None) == "55P03":
                 conflicts += 1
-            if probe or not _retryable(exc):
+            if probe or not retryable(exc):
                 if progress.pending:
                     raise UnresolvedCommit(f"{run_id} {source}/{period} {target}: "
                                            f"unverified events {progress.pending}") from exc
                 raise
-            if attempt == _ATTEMPTS:
+            if attempt == MAX_ATTEMPTS:
                 if progress.pending:
                     continue  # One final read-only pass, never a fourth write attempt.
                 raise
             # The failed session has closed and released its lock before backoff.
-            wait = 2 ** (attempt - 1) + uniform(0, 0.5)
+            wait = backoff(attempt)
             sleep(wait)
             delay += wait
 
@@ -143,7 +130,7 @@ def manage_schema(
         revision=target, replay=replay is not None, tables_inspected=final.tables_inspected,
         event_ids=tuple(e["change_id"] for e in events), tables_created=counts["create_table"],
         columns_added=counts["add_column"], indexes_created=counts["create_index"],
-        ddl_ms=sum(e["duration_ms"] for e in events), attempts=min(attempt, _ATTEMPTS),
+        ddl_ms=sum(e["duration_ms"] for e in events), attempts=min(attempt, MAX_ATTEMPTS),
         lock_conflicts=conflicts, retry_delay_ms=round(delay * 1000),
         reconciled_commits=recovered, elapsed_ms=round((monotonic() - start) * 1000),
     )
