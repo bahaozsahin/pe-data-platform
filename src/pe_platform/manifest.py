@@ -41,6 +41,11 @@ def _rows(table: pa.Table):
         yield from zip(*(col.to_pylist() for col in batch.columns), strict=True)
 
 
+def rows_sha256(rows: Iterable[Sequence[str | None]], columns: Sequence[str]) -> str:
+    """Content checksum of streamed rows. Values and columns must be sorted by column name."""
+    return _checksum("content", rows, columns)
+
+
 def content_sha256(table: pa.Table) -> str:
     """Hash source text by column name, including the schema of header-only tables."""
     names = [name for name in table.column_names if name not in LINEAGE]
@@ -50,7 +55,7 @@ def content_sha256(table: pa.Table) -> str:
     source = table.select(columns)
     if any(not pa.types.is_string(t) for t in source.schema.types):
         raise ValueError("Bronze columns must be strings")
-    return _checksum("content", _rows(source), columns)
+    return rows_sha256(_rows(source), columns)
 
 
 def rejects_sha256(rejects: Sequence[Sequence[str]]) -> str | None:

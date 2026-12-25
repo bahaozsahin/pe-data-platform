@@ -303,6 +303,38 @@ FROM ops.warehouse_load l JOIN ops.warehouse_load_table t USING (load_id)
 ORDER BY l.completed_at DESC, l.load_id DESC, t.table_name;
 ```
 
+## Verify loaded data
+
+Recompute one period's checksums from Postgres. This
+[deep verification](docs/architecture.md#deep-verification) finds changed values
+that row counts miss. It is read-only and reads every row of the period.
+
+```sh
+docker compose exec -T dagster-webserver python -m pe_platform.warehouse.verify form_adv 2026-01
+```
+
+The JSON report lists each problem with its table, expected and actual result, and
+the load that supplied the rows. Exit code 0 means verified and 1 a mismatch. Code 2
+means the period was never loaded or its audit is incomplete. An exit without a report,
+such as a lost connection, says nothing about the data.
+
+An ordinary reload does not fix a mismatch. To rewrite every table of the loaded
+revision from its published files, run a [forced repair](docs/architecture.md#forced-repair)
+with `warehouse_bronze_load_job`. Preview it first with `dry_run: true`, then verify again.
+
+```yaml
+ops:
+  load_bronze_period:
+    config:
+      source: form_adv
+      period: "2026-01"
+      repair: true
+      dry_run: false
+```
+
+A repair keeps the loaded revision, even if a newer one is published. It does not
+fix schema damage or `unexpected_rows`.
+
 ## Design notes
 
 Full reference: [docs/architecture.md](docs/architecture.md).

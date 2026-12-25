@@ -4,7 +4,9 @@
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
-tested scenario. Next, evaluate replay identity and deep verification in PR 4D.
+tested scenario. [Deep verification](architecture.md#deep-verification) finds
+changed values in loaded data and [forced repair](architecture.md#forced-repair)
+replaces them. Next, evaluate replay identity in PR 4D.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -131,9 +133,10 @@ when splitting a phase into PRs.
 - [ ] Evaluate durable request identity and deduplication for explicit replays
   after a worker crash loses the in-memory candidate load ID.
 
-- [ ] Add deep verification that recomputes warehouse checksums, including reused
-  rows. Detect same-count corruption and test forced repair separately from
-  ordinary replay, which can reuse rows.
+- [x] Add [deep verification](architecture.md#deep-verification) that recomputes
+  warehouse checksums, including reused rows, and detects same-count corruption.
+- [x] Add [forced repair](architecture.md#forced-repair) of damaged periods and test it
+  separately from ordinary replay, which can reuse rows.
 - [ ] Verify concurrent runs, failure during replacement, rollback, retry and current
   warehouse provenance after corrections and historical replays.
 

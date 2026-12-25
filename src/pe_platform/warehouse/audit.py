@@ -23,7 +23,7 @@ def _totals(conn, plan: LoadPlan, results: tuple[TableWriteResult, ...]) -> tupl
             before.plan != plan
             or before.verified_rows != action.previous_rows
             or result.verified_rows != action.expected_rows
-            or result.rows_deleted != action.estimated_deletes
+            or (plan.outcome != "repair" and result.rows_deleted != action.estimated_deletes)
             or result.rows_copied != action.estimated_copies
         ):
             raise AuditMismatch(f"Inconsistent writer evidence for {action.table_name}")

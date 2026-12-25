@@ -58,12 +58,14 @@ def _write_table(conn, prepared: PreparedInputs, before: TableBaseline) -> Table
     start = monotonic_ns()
     plan, action = before.plan, before.action
     table = sql.Identifier("bronze", f"{plan.source}__{action.table_name}")
+    repair = plan.outcome == "repair"
     deleted = copied = 0
     if action.action in (LoadAction.REPLACE, LoadAction.CLEAR, LoadAction.REMOVE):
-        if before.verified_rows:
+        if before.verified_rows or repair:
             statement = sql.SQL("DELETE FROM {} WHERE _period = %s").format(table)
             deleted = conn.execute(statement, (plan.period,)).rowcount
-        _check_count(before, "DELETE", deleted, before.verified_rows)
+        if not repair:
+            _check_count(before, "DELETE", deleted, before.verified_rows)
     if action.action in (LoadAction.INSERT, LoadAction.REPLACE) and action.expected_rows:
         copied = _copy(conn, table, before, prepared.files[action.table_name])
     verified = verify_result(conn, before)

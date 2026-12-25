@@ -36,7 +36,7 @@ def test_invalid_config_never_loads(monkeypatch, options):
 def test_safe_failure_and_no_outer_retries(monkeypatch, uncertain):
     calls = []
 
-    def fail(source, period, run_id, *, replay):
+    def fail(source, period, run_id, *, replay, repair):
         calls.append(run_id)
         if uncertain:
             pending = SimpleNamespace(load_id=184, run_id=run_id,
