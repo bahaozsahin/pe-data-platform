@@ -1,7 +1,8 @@
 # Overlay docker-compose.yml with -p pe-verify-bench-<target>.
 services:
   postgres:
-    command: ["postgres", "-c", "cluster_name=${COMPOSE_PROJECT_NAME}"]
+    # Background vacuum would change one baseline or timed run but not its peer.
+    command: ["postgres", "-c", "cluster_name=${COMPOSE_PROJECT_NAME}", "-c", "autovacuum=off"]
     ports: !reset []
     volumes:
       - benchmark-postgres:/var/lib/postgresql/data
