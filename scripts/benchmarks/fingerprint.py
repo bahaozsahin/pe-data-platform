@@ -14,6 +14,10 @@ from pe_platform.warehouse.catalog import inspect_catalog
 from pe_platform.warehouse.ddl import LINEAGE_ORDER
 from pe_platform.warehouse.schema import period_index
 
+VERSION = 1
+SETTINGS = ("server_version_num", "shared_buffers", "work_mem", "maintenance_work_mem", "wal_level",
+            "max_wal_size", "checkpoint_timeout", "synchronous_commit")
+
 
 def digest(data):
     encoded = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
@@ -137,17 +141,15 @@ def capture(conn, index, plan, target, start):
     }
     digests = {name: digest(value) for name, value in sections.items()}
     settings = conn.execute("""
-        SELECT name, setting, unit FROM pg_settings WHERE name IN
-        ('server_version_num','shared_buffers','work_mem','maintenance_work_mem','wal_level',
-         'max_wal_size','checkpoint_timeout','synchronous_commit') ORDER BY name
-    """).fetchall()
+        SELECT name, setting, unit FROM pg_settings WHERE name = ANY(%s) ORDER BY name
+    """, (list(SETTINGS),)).fetchall()
     sizes = conn.execute("""
         SELECT relname, pg_table_size(relid) AS table_bytes, pg_indexes_size(relid) AS index_bytes,
                last_analyze IS NOT NULL OR last_autoanalyze IS NOT NULL AS analyzed
         FROM pg_stat_user_tables WHERE schemaname='bronze' ORDER BY relname
     """).fetchall()
     return {
-        "fingerprint_version": 1, "sections": sections, "digests": digests,
+        "fingerprint_version": VERSION, "sections": sections, "digests": digests,
         "environment": {"target": target, "settings": settings, "relations": sizes,
                         "load_ids": list(ids), "change_ids": events, "run_ids": runs},
         "summary": {"verified": True, "scenario": index["scenario"], "digest": digest(digests),

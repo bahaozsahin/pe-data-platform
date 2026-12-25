@@ -544,8 +544,14 @@ Write a versioned report with normalized dataset, lake, schema, physical,
 audit and pending workload sections. Hash each section and the ordered
 digest map. Replace generated load IDs with logical step numbers and keep
 event order. Local IDs, timings, settings and storage statistics remain
-outside logical digests. Publish the complete report to a new path. Offline
-comparison and benchmark eligibility follow in PR 4E.2b.2b.2b.
+outside logical digests. Publish the complete report to a new path.
+
+[Compare two reports](../scripts/benchmarks/README.md#compare-two-baselines)
+offline before admitting a pair. Recompute every digest first. Report logical
+equivalence separately from performance comparability, which requires equal
+settings, relation sizes and statistics availability. Compare sizes exactly,
+since vacuum changes both size and later timings. Require separate projects,
+because a workload consumes its baseline.
 
 ### Measuring warehouse writes
 
@@ -594,7 +600,7 @@ Unchanged reruns start with A loaded. Corrections and reissues start with A
 loaded and B published, including any outstanding column addition. Replay
 starts with B loaded and A requested explicitly. A prepared report still
 requires [independent verification](#verifying-benchmark-baselines) before
-offline comparison in PR 4E.2b.2b.2b.
+[offline comparison](../scripts/benchmarks/README.md#compare-two-baselines).
 
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back

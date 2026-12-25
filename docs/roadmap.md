@@ -2,7 +2,8 @@
 
 **Phase 1 in progress.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
-normalized fingerprints. Next, compare reports offline in 4E.2b.2b.2b.
+fingerprints that can be [compared offline](#offline-baseline-comparison).
+Next, compare load strategies in 4E.2c.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -158,7 +159,7 @@ when splitting a phase into PRs.
   against its fixture in read-only mode.
   Recompute physical checksums, inspect schemas and indexes, normalize audit
   and supplier identities and save a versioned fingerprint.
-- [ ] **4E.2b.2b.2b** Compare saved reports offline. Validate format and digests,
+- [x] **4E.2b.2b.2b** [Compare saved reports offline](#offline-baseline-comparison). Validate format and digests,
   identify field-level differences and separate logical equivalence from
   performance comparability before admitting a pair to the benchmark.
 - [ ] **4E.2c** Compare selective loading with full-period replacement after the
@@ -563,6 +564,23 @@ includes the stricter checks. All 11 tiny scenarios passed verification.
 A separate test replaced NULL with empty text without changing row count
 and the verifier rejected the new content. These measurements exclude
 offline comparison and any timed replacement workload.
+
+#### Offline baseline comparison
+
+**4E.2b.2b.2b** — The comparison accepted all 13 saved reports as valid and
+compared each with the tiny small correction in about 1 ms or less. Four pairs
+from real isolated projects gave these results.
+
+| Pair | Same data | Same conditions | Separate projects | Eligible |
+|---|---|---|---|---|
+| Tiny identical reissue, two projects | yes | yes | yes | yes |
+| Small correction, both freshly prepared | yes | yes | yes | yes |
+| Small correction, one autovacuumed | yes | no | yes | no |
+| Small correction, same project twice | yes | yes | no | no |
+
+In the third pair, tables took 778,240 or 786,432 bytes after autovacuum and 1,212,416
+bytes before it. Only the smaller tables had been analyzed. Verification
+also refused an older project whose final workload had already run.
 
 ### Phase 2 — Validate Form D on real archives
 
