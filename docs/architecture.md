@@ -352,7 +352,8 @@ Summary metadata includes actual revision, load IDs, writes, plan and file
 preparation times, transaction stages, retries and recovery. Download counters
 cover completed preparations across attempts. Stage timings overlap with
 their enclosing totals. Table detail remains in PostgreSQL. Expose unresolved
-candidate IDs and error classes without logging driver messages or source rows.
+candidate IDs, error classes, and planning and lock messages. Never log driver
+or storage messages or source rows.
 
 The [January and March deployment](roadmap.md#first-adv-warehouse-loads)
 used the CLI in isolation. No ingestion schedule invokes the job. Source
