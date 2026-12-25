@@ -69,7 +69,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
-| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. The `pg_bronze_form_*` assets are planned. |
+| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [ADV asset](#warehouse-assets) or manually. The Form D asset is planned. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -356,8 +356,27 @@ candidate IDs, error classes, and planning and lock messages. Never log driver
 or storage messages or source rows.
 
 The [11-month deployment](roadmap.md#full-adv-deployment)
-used the CLI in isolation. No ingestion schedule invokes the job. Source
-warehouse assets and their materialization metadata remain planned for PR 5.
+used the CLI in isolation. No schedule invokes this job. Use it for previews,
+replays and repairs.
+
+### Warehouse assets
+
+`pg_bronze_form_adv` runs after `bronze_form_adv` in `form_adv_job` and calls the
+[load manager](#load-locking-and-replanning) once per pending period, oldest first.
+A period is pending when its newest published revision has no row in
+`ops.warehouse_load`. The history is the only state, so an interrupted run resumes
+with the remaining periods.
+
+This keeps a deliberate replay or repair in place until a newer revision is
+published. An ordinary manual load still moves the period to the newest revision.
+
+Each period commits on its own. If one fails, load the others, then fail the
+asset and name each failed period with a safe error. Metadata reports periods
+loaded, load IDs, verified, copied and deleted rows, replaced and reused tables,
+downloaded files and elapsed time. Per-period figures are in the run log.
+
+Periods without published manifests are not pending. Run the
+[manifest backfill](#historical-manifest-backfill) for archives converted before manifests existed.
 
 ### Parquet input preparation
 
@@ -830,7 +849,7 @@ An incompatible or missing checksum cannot establish that source data changed.
 
 | Asset group | Assets (in order) | Job | Schedule |
 |---|---|---|---|
-| `form_adv` | `raw_form_adv` → `bronze_form_adv` → `pg_bronze_form_adv` *planned* | `form_adv_job` | daily 06:00, off by default |
+| `form_adv` | `raw_form_adv` → `bronze_form_adv` → [`pg_bronze_form_adv`](#warehouse-assets) | `form_adv_job` | daily 06:00, off by default |
 | `form_d` | `raw_form_d` → `bronze_form_d` → `pg_bronze_form_d` *planned* | `form_d_job` | daily 06:30, off by default |
 | `dbt` *planned* | one asset per dbt model, depending on the `pg_bronze_*` assets | one transform job | after ingestion |
 | `entity_resolution` *planned* | Splink clusters from staging | part of the transform job | after staging |

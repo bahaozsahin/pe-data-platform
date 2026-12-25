@@ -87,6 +87,19 @@ def pending_bronze(source: str, *, backfill=False, period=None) -> list[dict]:
         ).fetchall()
 
 
+def pending_warehouse(source: str) -> list[str]:
+    """Periods whose newest publication was never loaded. A deliberate replay is not pending."""
+    with warehouse() as conn:
+        rows = conn.execute(
+            """SELECT period FROM ops.current_bronze_revision b
+               WHERE source = %s AND NOT EXISTS (
+                   SELECT FROM ops.warehouse_load l
+                   WHERE (l.source, l.file_name, l.version) = (b.source, b.file_name, b.version))
+               ORDER BY period""", (source,)
+        ).fetchall()
+    return [r["period"] for r in rows]
+
+
 def publish_bronze(conn, record, entries, run_id):
     """The caller holds the period lock. Commit all entries and completion together."""
     rows = sum(e["row_count"] for e in entries)

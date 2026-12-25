@@ -1,4 +1,4 @@
-"""Form ADV Part 1 (monthly): upstream -> raw -> bronze."""
+"""Form ADV Part 1 (monthly): upstream -> raw -> bronze -> Postgres."""
 import os
 
 import dagster as dg
@@ -20,7 +20,13 @@ def bronze_form_adv(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     return common.load_bronze(context, "form_adv")
 
 
-assets = [raw_form_adv, bronze_form_adv]
+@dg.asset(group_name="form_adv", deps=[bronze_form_adv], kinds={"postgres"})
+def pg_bronze_form_adv(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+    """Postgres bronze tables. Loads only months whose newest revision was never loaded."""
+    return common.load_warehouse(context, "form_adv")
+
+
+assets = [raw_form_adv, bronze_form_adv, pg_bronze_form_adv]
 job = dg.define_asset_job("form_adv_job", dg.AssetSelection.groups("form_adv"))
 # Off by default; enable in the UI. Daily checks are cheap: only new revisions download.
 schedule = dg.ScheduleDefinition(job=job, cron_schedule="0 6 * * *")

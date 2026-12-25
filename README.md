@@ -14,7 +14,7 @@ flowchart LR
         pgb --> stg["staging (dbt)"] --> marts["marts (dbt)"]
     end
     bronze -->|manifest| ops
-    bronze -->|manual Dagster load| pgb
+    bronze -->|Dagster load| pgb
     marts --> bi["Superset"]
 
     classDef planned stroke-dasharray: 5 5
@@ -25,8 +25,8 @@ Dagster loaded **5,119,064 Form ADV rows into 101 PostgreSQL tables** from
 11 months of 2026 in an [isolated deployment](docs/roadmap.md#full-adv-deployment).
 All 1,111 table-period checksums matched the published data. Repeating the loads
 downloaded no files and rewrote no rows. In a separate [synthetic correction](docs/roadmap.md#atomic-load-verification),
-the loader replaced one table-period and reused 19. Warehouse loads are manual.
-Scheduled warehouse assets and the dashed layers are planned.
+the loader replaced one table-period and reused 19. The Form ADV job loads new
+revisions into Postgres. Form D loads are manual and the dashed layers are planned.
 
 ## Run
 
@@ -46,6 +46,9 @@ docker compose up -d                    # add `--profile bi` (also to build) for
 | Postgres | localhost:5432 | see `docker/postgres/init.sh` |
 
 Launch `form_adv_job` or `form_d_job` from Dagster. Schedules exist but are off by default.
+`form_adv_job` ends by loading months whose newest revision was never loaded into Postgres.
+[Restored older revisions](docs/architecture.md#warehouse-assets) stay until a newer one is
+published. `form_d_job` stops at Parquet.
 
 Form D comes from sec.gov, which asks automated clients for a contact. Set
 `SEC_USER_AGENT=<app name> <your email>` in `.env`, then run `docker compose up -d`.
@@ -207,6 +210,9 @@ For example, an older replay keeps columns added later. A missing target, incomp
 inventory or inconsistent load provenance still exits with an error before a report.
 
 ## Load a bronze period
+
+`form_adv_job` loads new Form ADV revisions by itself. Use this manual job for previews,
+replays, [repairs](#verify-loaded-data) and Form D.
 
 After publication, open `warehouse_bronze_load_job` in Dagster Launchpad.
 Preview the latest delivery with this configuration.

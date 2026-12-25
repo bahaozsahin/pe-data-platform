@@ -2,9 +2,16 @@
 import re
 
 import dagster as dg
+import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 
 from pe_platform import bronze, ingest, storage
-from pe_platform.warehouse.planner import Revision
+from pe_platform.warehouse.load_manager import manage_load
+from pe_platform.warehouse.planner import PlanningError, Revision
+from pe_platform.warehouse.recovery import UnresolvedLoadCommit
+from pe_platform.warehouse.retry import Busy
+
+LOAD_ERRORS = (psycopg.Error, BotoCoreError, ClientError, OSError, RuntimeError, ValueError)
 
 BRONZE_FORMATS = {
     "form_adv": (ingest.adv_table_name, ","),
@@ -57,3 +64,38 @@ def load_bronze(context, source) -> dg.MaterializeResult:
         for key, value in stats.items():
             totals[key] += value
     return dg.MaterializeResult(metadata=totals)
+
+
+def load_error(exc: Exception) -> str:
+    """Driver and storage exceptions may include credentials or source values."""
+    detail = type(exc).__name__
+    if isinstance(exc, UnresolvedLoadCommit):
+        detail += f" (verify load {exc.load_id} before retrying)"
+    elif isinstance(exc, (PlanningError, Busy)):
+        detail += f" ({exc})"  # Our own messages, metadata only.
+    return detail
+
+
+def load_warehouse(context, source) -> dg.MaterializeResult:
+    """Load each period whose newest publication was never loaded. One failure stops no other."""
+    totals = dict.fromkeys((
+        "verified_rows", "rows_copied", "rows_deleted", "tables_verified", "tables_replaced",
+        "tables_reused", "files_downloaded", "elapsed_ms",
+    ), 0)
+    load_ids, failures = {}, {}
+    for period in storage.pending_warehouse(source):
+        try:
+            result = manage_load(source, period, context.run.run_id)
+        except LOAD_ERRORS as exc:
+            failures[period] = load_error(exc)
+            context.log.error("Failed %s/%s: %s", source, period, failures[period])
+            continue
+        stats = {key: getattr(result, key) for key in totals}
+        context.log.info("Loaded %s/%s (%s): %s", source, period, result.revision.version, stats)
+        load_ids[period] = result.current_load_id
+        for key, value in stats.items():
+            totals[key] += value
+    metadata = {**totals, "periods_loaded": len(load_ids), "load_ids": load_ids}
+    if failures:
+        raise dg.Failure(f"Failed {source} periods: {failures}", metadata=metadata)
+    return dg.MaterializeResult(metadata=metadata)

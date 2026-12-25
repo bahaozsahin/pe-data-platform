@@ -4,14 +4,11 @@ from collections import Counter
 from dataclasses import asdict
 
 import dagster as dg
-import psycopg
-from botocore.exceptions import BotoCoreError, ClientError
 
-from pe_platform.assets.common import BronzePeriodConfig
+from pe_platform.assets.common import LOAD_ERRORS, BronzePeriodConfig, load_error
 from pe_platform.warehouse.load_manager import ManagedLoadResult, manage_load
-from pe_platform.warehouse.planner import LoadAction, PlanningError, dry_run
+from pe_platform.warehouse.planner import LoadAction, dry_run
 from pe_platform.warehouse.recovery import UnresolvedLoadCommit
-from pe_platform.warehouse.retry import Busy
 
 assets = []
 
@@ -65,16 +62,11 @@ def load_bronze_period(context: dg.OpExecutionContext, config: LoadConfig):
             summary.update(_execution(
                 manage_load(source, period, run_id, replay=replay, repair=config.repair)
             ))
-    except (psycopg.Error, BotoCoreError, ClientError, OSError, RuntimeError, ValueError) as exc:
-        # Driver and storage exceptions may include credentials or source values.
-        detail = type(exc).__name__
+    except LOAD_ERRORS as exc:
         if isinstance(exc, UnresolvedLoadCommit):
             summary["candidate_load_id"] = exc.load_id
-            detail += f" (verify load {exc.load_id} before retrying)"
-        elif isinstance(exc, (PlanningError, Busy)):
-            detail += f" ({exc})"  # Our own messages, metadata only.
         failure = dg.Failure(
-            f"{detail} for {source}/{period}, run {run_id}. Inspect warehouse history.",
+            f"{load_error(exc)} for {source}/{period}, run {run_id}. Inspect warehouse history.",
             metadata=summary, allow_retries=False,
         )
     if failure:
