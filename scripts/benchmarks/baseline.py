@@ -1,9 +1,10 @@
-"""Prepare every prerequisite of one benchmark, leaving its last operation pending."""
+"""Prepare or independently verify a benchmark with its last operation pending."""
 import argparse
 import json
 from pathlib import Path
 from time import monotonic
 
+from fingerprint import capture, save
 from fixtures import destination
 from psycopg import sql
 
@@ -127,10 +128,38 @@ def prepare(dataset, target):
     }
 
 
+def verify(dataset, target):
+    start = monotonic()
+    with destination(dataset, target, read_only=True) as dest:
+        conn, index = dest.conn, dest.index
+        step = index["steps"][-1]
+        rev = index["revisions"][step["revision"]]
+        if dest.count != len(index["revisions"]):
+            raise ValueError("Missing benchmark publication")
+        replay = Revision(rev["file_name"], rev["version"]) if step["outcome"] == "replay" else None
+        plan = plan_load(conn, rev["source"], rev["period"], replay=replay)
+        _check_plan(plan, step, rev, index["scenario"], True)
+        with conn.transaction():
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            loaded = _history(conn, index, dest.count)
+            if loaded != len(index["steps"]) - 1:
+                raise ValueError("Incomplete benchmark history")
+            _physical(conn, index, loaded)
+            return capture(conn, index, plan, target, start)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare"])
+    parser.add_argument("command", choices=["prepare", "verify"])
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--target", required=True)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    print(json.dumps(prepare(args.dataset, args.target)))
+    if (args.command == "verify") != bool(args.output):
+        parser.error("--output is required for verify and invalid for prepare")
+    if args.command == "prepare":
+        print(json.dumps(prepare(args.dataset, args.target)))
+    else:
+        report = verify(args.dataset, args.target)
+        save(args.output, report)
+        print(json.dumps(report["summary"]))
