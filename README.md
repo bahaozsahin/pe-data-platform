@@ -21,9 +21,9 @@ flowchart LR
     class stg,marts planned
 ```
 
-Dagster loaded **1,946,641 Form ADV rows into 101 PostgreSQL tables** from
-January and March 2026 in an [isolated deployment](docs/roadmap.md#first-adv-warehouse-loads).
-All 202 table-period checksums matched the published data. Repeating the loads
+Dagster loaded **5,119,064 Form ADV rows into 101 PostgreSQL tables** from
+11 months of 2026 in an [isolated deployment](docs/roadmap.md#full-adv-deployment).
+All 1,111 table-period checksums matched the published data. Repeating the loads
 downloaded no files and rewrote no rows. In a separate [synthetic correction](docs/roadmap.md#atomic-load-verification),
 the loader replaced one table-period and reused 19. Warehouse loads are manual.
 Scheduled warehouse assets and the dashed layers are planned.

@@ -1,9 +1,8 @@
 # Roadmap
 
-**Phase 1 in progress.** [January and March ADV](#first-adv-warehouse-loads)
-are loaded in isolation. [Baseline verification](#benchmark-fingerprints)
-now produces normalized fingerprints. Next, extend the deployment to all
-11 months in 4C.5b and compare reports offline in 4E.2b.2b.2b.
+**Phase 1 in progress.** [All 11 ADV months](#full-adv-deployment) are loaded
+in isolation. [Baseline verification](#benchmark-fingerprints) now produces
+normalized fingerprints. Next, compare reports offline in 4E.2b.2b.2b.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -122,8 +121,8 @@ when splitting a phase into PRs.
 - [x] **4C.5a** [Load January and March ADV](architecture.md#manual-bronze-loading)
   through a manual Dagster job. Check counts, audit links, read-back checksums,
   preparation and transaction times, and zero writes on unchanged reruns.
-- [ ] **4C.5b** Extend deployment checks to all 11 months in isolated Dagster
-  runs. Verify cross-period preservation and report end-to-end timings.
+- [x] **4C.5b** [Extend deployment checks to all 11 months](#full-adv-deployment)
+  in isolated Dagster runs. Verify cross-period preservation and report end-to-end timings.
 
 ##### PR 4D — Integrity and recovery
 
@@ -513,6 +512,37 @@ interval with boundary reads. The audit probe checked physical lineage and
 period totals. A separate 150 samples of January during March all saw the
 original confirmation (p95 8.74 ms). All 361 audit samples were valid.
 No probe recorded a timeout, error or lock wait. Short waits can escape polling.
+
+#### Full ADV deployment
+
+**4C.5b** — The manual Dagster job loaded the other nine 2026 Form ADV months into
+the same isolated tables, one run at a time. Together with January and March,
+PostgreSQL holds all 5,119,064 accepted rows from 11 months. Each load downloaded
+101 files, succeeded on the first attempt and deleted nothing.
+
+| Period | Accepted | Rejected | Preparation | Transaction | Manager | CLI wall time | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| February | 320,795 | 5 | 2.006 s | 1.158 s | 3.220 s | 5.933 s | 284 MiB |
+| April | 330,280 | 4 | 2.048 s | 1.188 s | 3.290 s | 5.903 s | 304 MiB |
+| May | 432,568 | 8 | 2.383 s | 1.352 s | 3.788 s | 6.541 s | 307 MiB |
+| June | 503,974 | 2 | 2.642 s | 1.487 s | 4.183 s | 6.885 s | 314 MiB |
+| July | 366,392 | 2 | 2.233 s | 1.256 s | 3.543 s | 6.124 s | 314 MiB |
+| August | 377,884 | 3 | 2.220 s | 1.251 s | 3.529 s | 6.174 s | 302 MiB |
+| September | 270,281 | 3 | 1.852 s | 1.043 s | 2.955 s | 5.755 s | 301 MiB |
+| October | 256,370 | 0 | 1.831 s | 1.084 s | 2.973 s | 5.754 s | 307 MiB |
+| November | 313,879 | 3 | 1.988 s | 1.156 s | 3.200 s | 5.834 s | 304 MiB |
+
+Each row is a single observation without concurrent readers. The columns use
+the definitions from the first loads. Bronze tables and indexes occupied
+1,172.6 and 35.0 MiB after November.
+
+After every load, a snapshot of all 101 tables compared row counts, lineage and
+PostgreSQL transaction IDs (`xmin`) for each earlier month. None changed, so no
+load rewrote another period. Earlier load and table audit records also stayed
+identical. Independent reads then recomputed all 1,111 table-period checksums
+and matched them to the published manifests. Repeating all 11 months, up to
+three at a time, produced 11 no-ops with no downloads, row writes or new audit
+records. The lake, ingestion inventory and DDL history stayed unchanged.
 
 #### Benchmark fingerprints
 
