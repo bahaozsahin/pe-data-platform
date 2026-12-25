@@ -7,7 +7,8 @@ fingerprints that can be [compared offline](#offline-baseline-comparison).
 tested scenario. [Deep verification](architecture.md#deep-verification) finds
 changed values in loaded data and [forced repair](architecture.md#forced-repair)
 replaces them. [Recovery checks](#integrity-and-recovery-verification) complete PR 4D.
-Next, connect the shared loader to Dagster assets.
+The [ADV job](#adv-asset-verification) now loads new revisions into Postgres.
+Next, validate Form D on real archives.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -184,8 +185,10 @@ when splitting a phase into PRs.
 
 #### PR 5 — Dagster integration
 
-- [ ] Connect the shared loader to `pg_bronze_form_adv` and `pg_bronze_form_d`. Expose
-  verified and rewritten rows, skipped tables and duration in materialization metadata.
+- [x] Connect the shared loader to [`pg_bronze_form_adv`](architecture.md#warehouse-assets).
+  Load only new revisions, keep deliberate replays, and expose verified and rewritten
+  rows, reused tables and duration in materialization metadata.
+- [ ] Add `pg_bronze_form_d` after [Form D works on real archives](#phase-2--validate-form-d-on-real-archives).
 
 **Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
 replacement leaves the previous data intact. Demonstrate recovery, schema evolution and
@@ -477,6 +480,21 @@ synthetic periods. Each checks the complete history and recomputes every checksu
 These add to the existing tests of [locks and replanning](../tests/test_warehouse_load_manager.py),
 [commit recovery](../tests/test_warehouse_recovery.py) and [partial writes](../tests/test_warehouse_writer.py).
 Loss of a whole machine or network was not tested.
+
+#### ADV asset verification
+
+**5 (Form ADV)** — `form_adv_job` ran from the SEC download to Postgres in a new isolated stack.
+
+| Run | Result |
+|---|---|
+| First, container killed during the Postgres step | Three months were committed. |
+| Second | Loaded only the other eight months. The whole job took 33 s. |
+| Third | Loaded nothing. The whole job took 6 s. |
+
+Each of the 11 months has one load in the history. Deep verification matched all
+5,119,064 rows in 1,111 table-periods. [Asset tests](../tests/test_warehouse_assets.py)
+cover corrections, kept replays and repairs, a newer revision and a failing period on
+synthetic data. The daily schedule itself was not run.
 
 #### Benchmark baseline preparation
 
