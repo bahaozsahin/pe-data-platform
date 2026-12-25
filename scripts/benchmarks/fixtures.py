@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 from datasets import generate
 
 from pe_platform import storage
+from pe_platform.warehouse.load_manager import _lock
 
 
 def _digest(path):
@@ -138,8 +139,11 @@ class Destination:
     index: dict
     count: int
     prepared: float
+    read_only: bool = False
 
     def register(self, label):
+        if self.read_only:
+            raise ValueError("Cannot publish during verification")
         revisions = self.index["revisions"]
         number = list(revisions).index(label)
         if self.count < number:
@@ -152,7 +156,7 @@ class Destination:
 
 
 @contextmanager
-def destination(dataset, target):
+def destination(dataset, target, *, read_only=False):
     """Hold the fixture lock through all publications and baseline load steps."""
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "validated"
@@ -163,15 +167,20 @@ def destination(dataset, target):
         prepared = monotonic()
         with storage.warehouse() as conn:
             conn.autocommit = True
+            if read_only:
+                conn.execute("SET default_transaction_read_only = on")
             _guard(conn, target)
+            if read_only:
+                _lock(conn, indexed["A"]["source"], indexed["A"]["period"])
             with closing(storage.s3_client()) as probe:
-                if any(b["Name"] != target for b in probe.list_buckets()["Buckets"]):
+                buckets = {b["Name"] for b in probe.list_buckets()["Buckets"]}
+                if buckets - {target} or (read_only and target not in buckets):
                     raise ValueError("Unrelated lake buckets")
-            with closing(storage.s3()) as client:
+            with closing(storage.s3_client() if read_only else storage.s3()) as client:
                 count = _check_state(conn, client, target, root, revisions)
                 index = json.loads((root / "dataset.json").read_bytes())
                 index["revisions"] = indexed
-                yield Destination(conn, client, target, root, index, count, prepared)
+                yield Destination(conn, client, target, root, index, count, prepared, read_only)
 
 
 def publish(dataset, target, revision):

@@ -111,8 +111,37 @@ Exclude setup from workload measurements.
 The command checks archive order, committed actions, original supplier IDs,
 physical counts and lineage, and the pending plan. It refuses unexpected history,
 including B published before loading A. Use a fresh project if setup fails
-because of conflicting evidence or orphaned objects. A prepared baseline still
-needs independent value checksums and comparison with its peer in PR 4E.2b.2b.2.
+because of conflicting evidence or orphaned objects.
+
+## Verify a prepared baseline
+
+Use the same project and generated directory as preparation. Verification
+requires an existing bucket, all published revisions and a complete setup.
+Choose a new output filename on a filesystem supporting hard links.
+
+```bash
+out=$(mktemp -d)
+bench exec -T dagster-webserver python scripts/benchmarks/baseline.py verify \
+  --target "$target" --dataset /tmp/run --output /tmp/baseline.json
+bench cp dagster-webserver:/tmp/baseline.json "$out/baseline.json"
+```
+
+The verifier locks the fixture, schema and warehouse period before checking
+lake objects, planning the pending operation and reading the warehouse.
+PostgreSQL sessions use read-only transactions. The checks never initialize
+storage, load data, run DDL or refresh statistics. The verifier recomputes
+canonical content hashes from actual PostgreSQL source values, fetching
+4,096 rows at a time and keeping one decoded table in memory. It checks
+lineage, suppliers, physical columns, indexes, DDL history and load actions.
+
+Only a successful check publishes a complete JSON report. Keep the report
+local. Version 1 groups evidence into dataset, lake, schema, physical, audit
+and pending sections. The summary hashes their canonical JSON digests.
+Supplier and pending load references use one-based historical step numbers.
+The environment records local IDs, settings, statistics availability and
+relation sizes outside the logical fingerprint. Exclude verification from
+workload timings. Verifying one environment does not certify another.
+Offline comparison and detailed differences follow in PR 4E.2b.2b.2b.
 
 ## Observe PostgreSQL
 
