@@ -355,7 +355,7 @@ their enclosing totals. Table detail remains in PostgreSQL. Expose unresolved
 candidate IDs, error classes, and planning and lock messages. Never log driver
 or storage messages or source rows.
 
-The [January and March deployment](roadmap.md#first-adv-warehouse-loads)
+The [11-month deployment](roadmap.md#full-adv-deployment)
 used the CLI in isolation. No ingestion schedule invokes the job. Source
 warehouse assets and their materialization metadata remain planned for PR 5.
 
