@@ -6,7 +6,7 @@ fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
 tested scenario. [Deep verification](architecture.md#deep-verification) finds
 changed values in loaded data and [forced repair](architecture.md#forced-repair)
-replaces them. Next, evaluate replay identity in PR 4D.
+replaces them. Next, finish the recovery checks in PR 4D.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -130,8 +130,10 @@ when splitting a phase into PRs.
 
 ##### PR 4D — Integrity and recovery
 
-- [ ] Evaluate durable request identity and deduplication for explicit replays
+- [x] Evaluate durable request identity and deduplication for explicit replays
   after a worker crash loses the in-memory candidate load ID.
+  [Decision](architecture.md#repeated-requests-after-a-worker-crash): check the
+  recorded Dagster run ID and add no request ID while replays stay manual.
 
 - [x] Add [deep verification](architecture.md#deep-verification) that recomputes
   warehouse checksums, including reused rows, and detects same-count corruption.

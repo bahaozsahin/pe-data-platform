@@ -303,6 +303,26 @@ FROM ops.warehouse_load l JOIN ops.warehouse_load_table t USING (load_id)
 ORDER BY l.completed_at DESC, l.load_id DESC, t.table_name;
 ```
 
+### Check a load after a crash
+
+If a run dies without a result, check whether its load was saved. Do this before
+repeating a replay or repair. Use the run ID from Dagster and your source and period.
+
+```sql
+SELECT l.load_id, l.version, l.load_reason, l.completed_at,
+       l.load_id = c.load_id AS is_current
+FROM ops.warehouse_load l
+JOIN ops.ingestion_file f USING (source, file_name, version)
+JOIN ops.current_warehouse_revision c ON (c.source, c.period) = (f.source, f.period)
+WHERE f.source = 'form_adv' AND f.period = '2026-01' AND l.dagster_run_id = '<run_id>';
+```
+
+- **One row, `is_current` true:** the load was saved. Do not repeat it.
+- **One row, `is_current` false:** it was saved and a later load followed.
+  Repeating a replay would [undo that load](docs/architecture.md#repeated-requests-after-a-worker-crash).
+- **No row:** nothing was saved, provided the failed worker has stopped and its
+  database session has closed. Repeat the request.
+
 ## Verify loaded data
 
 Recompute one period's checksums from Postgres. This

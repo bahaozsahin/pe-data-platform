@@ -573,7 +573,36 @@ Unavailable evidence raises `UnresolvedLoadCommit`. Neither permits a fourth
 write. Report probe count and elapsed time, recovery status, the observed
 current ID and supersession. A recovered load has unknown `transaction_ms`
 because the client missed commit completion. [Tests](roadmap.md#commit-recovery-verification)
-cover a surviving worker. A process crash loses the in-memory candidate.
+cover a surviving worker. A process crash loses the in-memory candidate, so
+follow the next section.
+
+### Repeated requests after a worker crash
+
+**Decision:** do not add a request ID or automatic deduplication. Each load already
+commits its Dagster run ID with the data. After a crash,
+[look up the failed run](../README.md#check-a-load-after-a-crash) before repeating
+a replay or repair.
+
+Worker processes were killed just before and just after commit on synthetic data,
+then the request was repeated.
+
+| Crash and repeated request | Result |
+|---|---|
+| Replay, before commit | Nothing was saved. The repeat runs normally. |
+| Ordinary load, after commit | The repeat is a `noop`, or loads a newer publication. |
+| Repair, after commit | The repeat rewrites the loaded revision again and adds a history row. |
+| Replay, after commit | The repeat reuses every row and adds a history row. |
+| Replay, after commit, then a newer load | **The repeat moves the period back to the replayed revision.** |
+
+Only the last case can undo newer work. It needs a crash after commit, another
+load and an operator who repeats the replay without checking. Replays are manual,
+name their archive and have no automatic retries. The lookup covers this case. A
+request ID would need a new column, a uniqueness rule and a value that operators
+reuse correctly. It could also block an intentional second replay.
+
+Revisit this before anything automatic can repeat a replay, such as run retries,
+a schedule or another service. Start with Dagster's root run ID, which re-executions
+share, and check it under the period lock before writing.
 
 ### Verifying benchmark baselines
 
@@ -854,7 +883,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Commit DDL, audit events and verification per physical table | Release locks as each table finishes and resume from committed evidence. Regular index creation shares the transaction. | Index builds on populated tables cause unacceptable write delays. |
 | Serialize schema managers on one session lock | Keep coordination across table commits and reconcile uncertain outcomes before another write. | Independent sources experience sustained schema contention. |
 | Share the schema lock and serialize warehouse writers by source and period | Replan against committed history without delaying lake publication or holding locks during downloads. | A consumer requires freshness through commit or concurrent loads starve DDL. |
-| Resolve lost commit replies by historical ID under lock | Recover a confirmed replay even after another load supersedes it. | Recovery must survive worker termination and needs durable request identity. |
+| Resolve lost commit replies by historical ID under lock | Recover a confirmed replay even after another load supersedes it. | Replays can be repeated automatically. See [the crash decision](#repeated-requests-after-a-worker-crash). |
 | Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
