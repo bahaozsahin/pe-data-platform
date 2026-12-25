@@ -6,7 +6,8 @@ fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
 tested scenario. [Deep verification](architecture.md#deep-verification) finds
 changed values in loaded data and [forced repair](architecture.md#forced-repair)
-replaces them. Next, finish the recovery checks in PR 4D.
+replaces them. [Recovery checks](#integrity-and-recovery-verification) complete PR 4D.
+Next, connect the shared loader to Dagster assets.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -139,8 +140,9 @@ when splitting a phase into PRs.
   warehouse checksums, including reused rows, and detects same-count corruption.
 - [x] Add [forced repair](architecture.md#forced-repair) of damaged periods and test it
   separately from ordinary replay, which can reuse rows.
-- [ ] Verify concurrent runs, failure during replacement, rollback, retry and current
-  warehouse provenance after corrections and historical replays.
+- [x] [Verify](#integrity-and-recovery-verification) concurrent runs, failure during
+  replacement, rollback, retry and current warehouse provenance after corrections
+  and historical replays.
 
 ##### PR 4E — Performance and availability checks
 
@@ -458,6 +460,23 @@ plus boundary reads, all 237 samples matched the allowed confirmations,
 period totals and two selected tables. No reader errors, timeouts or lock
 waits were observed. Probe time includes reconnection and locking. The
 tests simulated lost replies within a surviving worker.
+
+#### Integrity and recovery verification
+
+**4D** — [End-to-end tests](../tests/test_warehouse_integrity.py) run in CI on small
+synthetic periods. Each checks the complete history and recomputes every checksum.
+
+| Requirement | Evidence |
+|---|---|
+| Concurrent runs | Six identical loads at once write one revision. Six mixed loads, replays and repairs leave one consistent history. |
+| Failure during replacement | A database session ended after a COPY rolls back, then the load retries. |
+| Rollback and worker loss | A worker killed before commit changes nothing. One killed after commit leaves its run ID in the history. |
+| Retry | A repair recovers a lost commit reply without writing twice. It replans when a newer load wins the race. |
+| Provenance | Confirming and supplying revisions stay correct through a correction, replays, a return to latest and a repair. |
+
+These add to the existing tests of [locks and replanning](../tests/test_warehouse_load_manager.py),
+[commit recovery](../tests/test_warehouse_recovery.py) and [partial writes](../tests/test_warehouse_writer.py).
+Loss of a whole machine or network was not tested.
 
 #### Benchmark baseline preparation
 

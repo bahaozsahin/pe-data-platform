@@ -573,7 +573,8 @@ Unavailable evidence raises `UnresolvedLoadCommit`. Neither permits a fourth
 write. Report probe count and elapsed time, recovery status, the observed
 current ID and supersession. A recovered load has unknown `transaction_ms`
 because the client missed commit completion. [Tests](roadmap.md#commit-recovery-verification)
-cover a surviving worker. A process crash loses the in-memory candidate, so
+cover a surviving worker. [Killed workers](roadmap.md#integrity-and-recovery-verification)
+are tested separately. A process crash loses the in-memory candidate, so
 follow the next section.
 
 ### Repeated requests after a worker crash
