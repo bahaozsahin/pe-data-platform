@@ -90,9 +90,11 @@ def load_warehouse(context, source) -> dg.MaterializeResult:
             failures[period] = load_error(exc)
             context.log.error("Failed %s/%s: %s", source, period, failures[period])
             continue
+        if result.load_id is None:
+            continue  # Another run loaded this period first.
         stats = {key: getattr(result, key) for key in totals}
         context.log.info("Loaded %s/%s (%s): %s", source, period, result.revision.version, stats)
-        load_ids[period] = result.current_load_id
+        load_ids[period] = result.load_id
         for key, value in stats.items():
             totals[key] += value
     metadata = {**totals, "periods_loaded": len(load_ids), "load_ids": load_ids}

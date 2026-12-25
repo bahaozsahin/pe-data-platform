@@ -55,6 +55,10 @@ def test_loads_only_new_revisions_and_keeps_deliberate_replays(delivery, monkeyp
         assert (report["status"], report["version"]) == ("verified", version)
 
     unchanged("B")
+    with monkeypatch.context() as patch:  # Another run finished after this one listed "01".
+        patch.setattr(storage, "pending_warehouse", lambda source: ["01"])
+        result = metadata(materialize(source))
+        assert (result["periods_loaded"], result["load_ids"]) == (0, {})
     manage_load(source, "01", "restore", replay=Revision("jan", "A"))
     unchanged("A")
     manage_load(source, "01", "fix", repair=True)
@@ -74,7 +78,7 @@ def test_one_failed_period_stops_no_other_and_hides_values(monkeypatch):
             raise PlanningError("column_drift")
         loaded.append(period)
         return SimpleNamespace(
-            revision=Revision("f", "A"), current_load_id=7, verified_rows=5, rows_copied=5,
+            revision=Revision("f", "A"), load_id=7, verified_rows=5, rows_copied=5,
             rows_deleted=0, tables_verified=1, tables_replaced=0, tables_reused=0,
             files_downloaded=1, elapsed_ms=1.5,
         )
