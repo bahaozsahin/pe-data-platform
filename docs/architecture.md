@@ -147,7 +147,7 @@ keep unknown provenance as NULL and continue to use their existing version for d
 **Warehouse history.** The loader appends a load record after reconciliation in
 the same transaction as the physical changes. Each record points to
 the exact archive, with a Dagster run ID, start and completion times, verified row and
-table counts, and reason (`initial`, `revision` or `replay`). Failed attempts remain in
+table counts, and reason (`initial`, `revision`, `replay` or `repair`). Failed attempts remain in
 Dagster. The view orders successful loads by completion time, then load ID to break ties.
 A pending download or rolled-back replacement cannot change the current revision.
 
@@ -344,7 +344,7 @@ The unscheduled [warehouse job](../src/pe_platform/assets/warehouse_load.py)
 exposes `warehouse_bronze_load_job` with one op, `load_bronze_period`.
 Both manual jobs share [period and replay validation](../src/pe_platform/assets/common.py).
 Require a source and valid period. Omit both archive fields for latest or
-supply both for replay. The [default preview](../README.md#load-a-bronze-period)
+supply both for replay. Set `repair` for a [forced repair](#forced-repair) instead. The [default preview](../README.md#load-a-bronze-period)
 reads metadata only. A blocked schema fails the preview.
 
 Apply passes the Dagster run ID to the load manager. The op adds no retries.
@@ -392,7 +392,8 @@ reserves the period before taking the authoritative planning snapshot.
 
 Before the first write, `verify_baseline(conn, plan)` reads the current warehouse
 revision and its table audit in one query. Require the planned load ID and archive
-identity, even on a replay of the same archive. Check the audit totals, previous
+identity, even on a replay of the same archive. Only a
+[forced repair](#forced-repair) skips this baseline check. Check the audit totals, previous
 table membership, per-table counts and retained supplier IDs. An ordinary `noop`
 stops after the metadata checks.
 
@@ -408,7 +409,51 @@ the incoming revision for new rows or the original supplier for reused rows.
 Cleared, removed and header-only results must be empty. A physical mismatch
 reports the source, period, table, stage and counts without exposing filing values.
 The caller must roll back on failure. Changes to other values that preserve counts
-and lineage require the deeper checksum verification planned in PR 4D.
+and lineage require [deep verification](#deep-verification).
+
+### Deep verification
+
+Call [`verify_period(source, period)`](../src/pe_platform/warehouse/verify.py) to
+recompute every table of the loaded revision from PostgreSQL, including rows reused
+from earlier loads. Compare with the manifest of the confirmed revision, not a newer
+publication. One read-only repeatable-read snapshot covers the whole period, so a
+concurrent load cannot mix revisions. Stream rows through the
+[v1 content checksum](#checksum-format-v1) and never print source values.
+
+| `issue` | Meaning |
+|---|---|
+| `columns` | A manifest column or the whole table is missing, or not `text`. |
+| `checksum_version` | The manifest uses another checksum version, so content is not compared. |
+| `row_count` | The period has more or fewer rows than the manifest. |
+| `lineage` | Rows name a file or version other than their audited supplier. |
+| `retained_values` | A column absent from this revision holds values. |
+| `content` | The values differ from the manifest, even with the same row count. |
+| `unexpected_rows` | A table outside the loaded revision has rows for the period. |
+
+Verification changes nothing. Ordinary loads compare metadata, so they return `noop`
+or reuse the damaged rows. Use a [forced repair](#forced-repair) to replace them.
+
+### Forced repair
+
+`manage_load(..., repair=True)` rewrites every table of the **loaded** revision from
+its published Parquet, even if a newer revision is available. It does not depend on
+the verification result. Use the same preparation, locks, retries and atomic
+transaction as other loads. Files must match their manifest checksums before any
+delete, and a failure leaves the damaged rows and history unchanged.
+
+A repair skips the baseline row check, because damaged counts or lineage would fail
+it. It still checks the result of every table. The audit records load reason `repair`
+and action reason `forced_repair`. `previous_row_count` keeps the audited count while
+`rows_deleted` holds the actual deletes, so the two can differ. The
+[repair migration](../db/migrations/20261226120000_warehouse_repair.sql) allows this
+difference only for that action reason. The repaired load supplies all populated tables.
+
+A repair cannot fix these cases:
+
+- A missing or altered table or column blocks the schema plan.
+- Rows in a table outside the loaded revision (`unexpected_rows`) stay in place.
+  The audit cannot record them, so inspect and delete them manually.
+- Missing or changed Parquet files stop the repair before any write.
 
 ### Selective period writes
 
@@ -417,7 +462,7 @@ inside the prepared files' lifetime and an active transaction. Check the exact
 file inventory, including header-only files, then verify every baseline before
 the first write. Execute actions in plan order. Delete existing rows only for
 `replace`, `clear` and `remove`, with a bound `_period` predicate. Require the
-affected count to match the verified baseline.
+affected count to match the verified baseline, except in a [forced repair](#forced-repair).
 
 For populated inserts and replacements, stream single-threaded Parquet batches
 of up to 4,096 rows through psycopg `COPY FROM STDIN` and `write_row()`. Quote

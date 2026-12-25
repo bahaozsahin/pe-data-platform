@@ -29,19 +29,23 @@ def _execution(result: ManagedLoadResult) -> dict:
     return {**asdict(result.revision), **{key: getattr(result, key) for key in metrics}}
 
 
+class LoadConfig(BronzePeriodConfig):
+    repair: bool = False
+
+
 @dg.op
-def load_bronze_period(context: dg.OpExecutionContext, config: BronzePeriodConfig):
+def load_bronze_period(context: dg.OpExecutionContext, config: LoadConfig):
     replay = config.target()
     source, period, run_id = config.source, config.period, context.run.run_id
     summary = {
         "source": source, "period": period, "run_id": run_id,
         "mode": "preview" if config.dry_run else "apply",
-        "selection": "explicit" if replay else "latest",
+        "selection": "loaded" if config.repair else "explicit" if replay else "latest",
     }
     failure = None
     try:
         if config.dry_run:
-            plan = dry_run(source, period, replay=replay)
+            plan = dry_run(source, period, replay=replay, repair=config.repair)
             counts = Counter(a.action for a in plan.actions)
             summary.update(
                 **asdict(plan.incoming_revision), outcome=plan.outcome,
@@ -58,7 +62,9 @@ def load_bronze_period(context: dg.OpExecutionContext, config: BronzePeriodConfi
                     metadata=summary, allow_retries=False,
                 )
         else:
-            summary.update(_execution(manage_load(source, period, run_id, replay=replay)))
+            summary.update(_execution(
+                manage_load(source, period, run_id, replay=replay, repair=config.repair)
+            ))
     except (psycopg.Error, BotoCoreError, ClientError, OSError, RuntimeError, ValueError) as exc:
         # Driver and storage exceptions may include credentials or source values.
         detail = type(exc).__name__

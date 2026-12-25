@@ -106,7 +106,7 @@ def _lock(conn, source: str, period: str) -> None:
 
 def manage_load(
     source: str, period: str, run_id: str, *, replay: Revision | None = None,
-    statement_timeout_ms: int = 120_000,
+    repair: bool = False, statement_timeout_ms: int = 120_000,
 ) -> ManagedLoadResult:
     """Share three attempts across changing plans and transient database failures."""
     if not run_id.strip():
@@ -148,7 +148,7 @@ def manage_load(
             phase = "preview"
             with _session(statement_timeout_ms) as conn:
                 planning = monotonic()
-                plan = plan_load(conn, source, period, replay=replay)
+                plan = plan_load(conn, source, period, replay=replay, repair=repair)
                 preview += monotonic() - planning
             if plan.schema.issues:
                 raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
@@ -167,7 +167,7 @@ def manage_load(
                 with _session(statement_timeout_ms) as conn:
                     _lock(conn, source, period)
                     planning = monotonic()
-                    plan = plan_load(conn, source, period, replay=replay)
+                    plan = plan_load(conn, source, period, replay=replay, repair=repair)
                     locked += monotonic() - planning
                     if plan.schema.issues:
                         raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")

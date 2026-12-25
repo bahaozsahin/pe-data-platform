@@ -23,7 +23,7 @@ def plan(outcome, *actions):
 def test_full_plan_rewrites_reused_tables_and_noops(monkeypatch):
     calls = []
 
-    def planner(conn, source, period, *, replay):
+    def planner(conn, source, period, *, replay=None):
         calls.append(replay)
         if replay is None:
             return plan("noop")

@@ -81,7 +81,7 @@ def _verify(
 
 
 def verify_baseline(conn, plan: LoadPlan) -> tuple[TableBaseline, ...]:
-    """Verify every planned table before handing any of them to the writer."""
+    """Verify every planned table, except in a repair, before handing any to the writer."""
     _require_transaction(conn)
     if plan.schema.status != "ready":
         raise PlanningError("Reconciliation requires a ready schema")
@@ -102,8 +102,10 @@ def verify_baseline(conn, plan: LoadPlan) -> tuple[TableBaseline, ...]:
                 f"{plan.source}/{plan.period}/{name}: previous supplier or count mismatch"
             )
         supplier = Revision(row["physical_file"], row["physical_version"]) if count else None
-        actual = _verify(conn, plan, name, "before", count, supplier)
-        results.append(TableBaseline(plan, action, writer, supplier, actual))
+        # A repair exists to replace rows that fail this check, so keep the audited count.
+        if plan.outcome != "repair":
+            _verify(conn, plan, name, "before", count, supplier)
+        results.append(TableBaseline(plan, action, writer, supplier, count))
     return tuple(results)
 
 

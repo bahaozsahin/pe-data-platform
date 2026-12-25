@@ -34,9 +34,9 @@ class ForcedRollback(Exception):
     """Raised after every write and audit insert, just before commit."""
 
 
-def full_plan(conn, source, period, *, replay=None):
+def full_plan(conn, source, period, **options):
     """Rewrite every table of the period, including ones the planner would reuse or skip."""
-    plan = plan_load(conn, source, period, replay=replay)
+    plan = plan_load(conn, source, period, **options)
     if plan.outcome == "noop":
         plan = plan_load(conn, source, period, replay=plan.incoming_revision)
     return replace(plan, actions=tuple(

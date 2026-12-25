@@ -1,5 +1,5 @@
 """Read-only plans for a single source and period, based on committed metadata."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum, auto
 from typing import Literal
 
@@ -9,7 +9,7 @@ from pe_platform import storage
 from pe_platform.warehouse.catalog import inspect_catalog
 from pe_platform.warehouse.schema import SchemaPlan, plan_schema
 
-Outcome = Literal["initial", "revision", "replay", "noop"]
+Outcome = Literal["initial", "revision", "replay", "repair", "noop"]
 
 
 class PlanningError(ValueError):
@@ -36,6 +36,7 @@ class ActionReason(StrEnum):
     COLUMN_ORDER_ONLY = auto()
     REJECTS_AND_ORDER = auto()
     UNCHANGED = auto()
+    FORCED_REPAIR = auto()
 
 
 @dataclass(frozen=True)
@@ -144,10 +145,12 @@ def _table_action(row: dict) -> TableAction:
     )
 
 
-def dry_run(source: str, period: str, *, replay: Revision | None = None) -> LoadPlan:
-    """Preview the latest published archive or an explicit replay in one snapshot."""
+def dry_run(
+    source: str, period: str, *, replay: Revision | None = None, repair: bool = False,
+) -> LoadPlan:
+    """Preview the latest published archive, an explicit replay or a repair in one snapshot."""
     with storage.warehouse() as conn:
-        return plan_load(conn, source, period, replay=replay)
+        return plan_load(conn, source, period, replay=replay, repair=repair)
 
 
 def latest_revision(conn, source: str, period: str) -> Revision:
@@ -160,13 +163,37 @@ def latest_revision(conn, source: str, period: str) -> Revision:
     return Revision(**target)
 
 
-def plan_load(conn, source: str, period: str, *, replay: Revision | None = None) -> LoadPlan:
-    """Take a fresh snapshot on the caller's session, leaving it idle for table commits."""
+def _repair(action: TableAction) -> TableAction:
+    return replace(
+        action, action=LoadAction.REPLACE if action.expected_rows else LoadAction.CLEAR,
+        reason=ActionReason.FORCED_REPAIR, physical_load_id=None,
+    )
+
+
+def plan_load(
+    conn, source: str, period: str, *, replay: Revision | None = None, repair: bool = False,
+) -> LoadPlan:
+    """Take a fresh snapshot on the caller's session, leaving it idle for table commits.
+
+    A repair rewrites every table of the loaded revision, even if a newer one is published.
+    """
+    if repair and replay:
+        raise PlanningError("A repair always targets the loaded revision, not a replay")
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise PlanningError("Planning requires an idle connection")
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        if replay is None:
+        loaded = conn.execute(
+            "SELECT * FROM ops.current_warehouse_revision WHERE source=%s AND period=%s",
+            (source, period),
+        ).fetchone()
+        previous = Revision(loaded["file_name"], loaded["version"]) if loaded else None
+        load_id = loaded["load_id"] if loaded else None
+        if repair:
+            if not previous:
+                raise PlanningError(f"Nothing to repair: no warehouse load for {source}/{period}")
+            incoming = previous
+        elif replay is None:
             incoming = latest_revision(conn, source, period)
         else:
             target = conn.execute(
@@ -177,12 +204,6 @@ def plan_load(conn, source: str, period: str, *, replay: Revision | None = None)
             if not target:
                 raise PlanningError(f"inventory_unavailable: no published target for {source}/{period}")
             incoming = replay
-        loaded = conn.execute(
-            "SELECT * FROM ops.current_warehouse_revision WHERE source=%s AND period=%s",
-            (source, period),
-        ).fetchone()
-        previous = Revision(loaded["file_name"], loaded["version"]) if loaded else None
-        load_id = loaded["load_id"] if loaded else None
         rows = conn.execute(_COMPARISON, (
             source, previous.file_name if previous else None, previous.version if previous else None,
             incoming.file_name, incoming.version, load_id,
@@ -201,7 +222,9 @@ def plan_load(conn, source: str, period: str, *, replay: Revision | None = None)
         }
         schema = plan_schema(source, inventory, inspect_catalog(conn))
         outcome: Outcome = "revision" if previous else "initial"
-        if replay is not None:
+        if repair:
+            outcome, actions = "repair", tuple(map(_repair, actions))
+        elif replay is not None:
             outcome = "replay"
         elif incoming == previous:
             outcome, actions = "noop", ()
