@@ -1,12 +1,37 @@
-"""Steps shared by every file-based source (raw download, bronze load)."""
+"""Shared source steps and manual bronze period selection."""
+import re
+
 import dagster as dg
 
 from pe_platform import bronze, ingest, storage
+from pe_platform.warehouse.planner import Revision
 
 BRONZE_FORMATS = {
     "form_adv": (ingest.adv_table_name, ","),
     "form_d": (ingest.form_d_table_name, "\t"),
 }
+
+
+_PERIODS = {"form_adv": r"[0-9]{4}-(0[1-9]|1[0-2])", "form_d": r"[0-9]{4}-Q[1-4]"}
+
+
+class BronzePeriodConfig(dg.Config):
+    source: str
+    period: str
+    dry_run: bool = True
+    file_name: str | None = None
+    version: str | None = None
+
+    def target(self) -> Revision | None:
+        if self.source not in BRONZE_FORMATS or self.source not in _PERIODS:
+            raise dg.Failure(f"Unknown source: {self.source}")
+        if not re.fullmatch(_PERIODS[self.source], self.period):
+            raise dg.Failure(f"Invalid period for {self.source}: {self.period}")
+        if self.file_name is None and self.version is None:
+            return None
+        if not (self.file_name and self.file_name.strip() and self.version and self.version.strip()):
+            raise dg.Failure("Supply both file_name and version for a replay")
+        return Revision(self.file_name, self.version)
 
 
 def download_new(context, source, files, headers) -> dg.MaterializeResult:

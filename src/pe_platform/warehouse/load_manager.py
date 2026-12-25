@@ -42,6 +42,12 @@ class ManagedLoadResult(LoadResult):
     recovery_ms: float
     recovered_commit: bool
     current_load_id: int | None
+    files_downloaded: int
+    parquet_bytes: int
+    download_ms: float
+    validation_ms: float
+    preview_ms: float
+    locked_plan_ms: float
 
     @property
     def superseded(self) -> bool:
@@ -110,6 +116,8 @@ def manage_load(
     start = monotonic()
     conflicts = replans = 0
     delay = preparation = 0.0
+    files = size = 0
+    download = validation = preview = locked = 0.0
     progress = LoadCommitProgress()
     probes = 0
     recovery = 0.0
@@ -139,7 +147,9 @@ def manage_load(
                                     f"{MAX_ATTEMPTS} passes")
             phase = "preview"
             with _session(statement_timeout_ms) as conn:
+                planning = monotonic()
                 plan = plan_load(conn, source, period, replay=replay)
+                preview += monotonic() - planning
             if plan.schema.issues:
                 raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
             phase = "preparation"
@@ -149,10 +159,16 @@ def manage_load(
             preparing = monotonic()
             with prepare_inputs(plan) as prepared:
                 preparation += monotonic() - preparing
+                files += len(prepared.files)
+                size += prepared.parquet_bytes
+                download += prepared.download_seconds
+                validation += prepared.validation_seconds
                 phase = "load"
                 with _session(statement_timeout_ms) as conn:
                     _lock(conn, source, period)
+                    planning = monotonic()
                     plan = plan_load(conn, source, period, replay=replay)
+                    locked += monotonic() - planning
                     if plan.schema.issues:
                         raise PlanningError(f"Blocked schema plan: {plan.schema.issues}")
                     current = None if plan.schema.actions else prepared.for_plan(plan)
@@ -189,4 +205,6 @@ def manage_load(
         retry_delay_ms=round(delay * 1000), preparation_ms=preparation * 1000,
         elapsed_ms=(monotonic() - start) * 1000, recovery_probes=probes,
         recovery_ms=recovery * 1000, recovered_commit=recovered, current_load_id=current_id,
+        files_downloaded=files, parquet_bytes=size, download_ms=download * 1000,
+        validation_ms=validation * 1000, preview_ms=preview * 1000, locked_plan_ms=locked * 1000,
     )
