@@ -1,9 +1,9 @@
 # Roadmap
 
-**Phase 1 in progress.** [Commit recovery](#commit-recovery-verification) and
-[baseline preparation](#benchmark-baseline-preparation) passed isolated checks.
-Next, load the first real ADV periods in 4C.5a alongside independent
-baseline verification in 4E.2b.2b.2.
+**Phase 1 in progress.** [January and March ADV](#first-adv-warehouse-loads)
+are loaded in isolation. [Baseline verification](#benchmark-fingerprints)
+now produces normalized fingerprints. Next, extend the deployment to all
+11 months in 4C.5b and compare reports offline in 4E.2b.2b.2b.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -119,8 +119,9 @@ when splitting a phase into PRs.
   checking an uncertain commit by exact historical load ID, identity, actions
   and suppliers, even if superseded. Allow a final read-only probe. Report
   recovered outcomes separately and leave unavailable timings null.
-- [ ] **4C.5a** Load January and March ADV in isolation. Check counts, audit
-  links, preparation and transaction times, and zero writes on unchanged reruns.
+- [x] **4C.5a** [Load January and March ADV](architecture.md#manual-bronze-loading)
+  through a manual Dagster job. Check counts, audit links, read-back checksums,
+  preparation and transaction times, and zero writes on unchanged reruns.
 - [ ] **4C.5b** Extend deployment checks to all 11 months in isolated Dagster
   runs. Verify cross-period preservation and report end-to-end timings.
 
@@ -154,9 +155,13 @@ when splitting a phase into PRs.
 - [x] **4E.2b.2b.1** [Prepare scenario prerequisites](../scripts/benchmarks/README.md)
   and resume valid partial setups. Check counts, suppliers and the remaining
   plan. Leave the final operation and its required DDL pending.
-- [ ] **4E.2b.2b.2** Independently verify each baseline against its fixture.
+- [x] **4E.2b.2b.2a** [Verify each baseline](architecture.md#verifying-benchmark-baselines)
+  against its fixture in read-only mode.
   Recompute physical checksums, inspect schemas and indexes, normalize audit
-  and supplier identities, then compare versioned reports before timing.
+  and supplier identities and save a versioned fingerprint.
+- [ ] **4E.2b.2b.2b** Compare saved reports offline. Validate format and digests,
+  identify field-level differences and separate logical equivalence from
+  performance comparability before admitting a pair to the benchmark.
 - [ ] **4E.2c** Compare selective loading with full-period replacement after the
   ADV deployment. Record dataset size, hardware, commit and repeated timings.
   Measure end-to-end duration, transaction time, rows deleted and copied, tables
@@ -466,6 +471,68 @@ repeats spent zero time loading. The tiny and medium checks preceded the
 additional schema check before publishing B. The small run includes it.
 Setup includes regenerating the fixture and checking stored evidence.
 Exclude these times from the eventual comparison of load strategies.
+
+#### First ADV warehouse loads
+
+**4C.5a** — The manual Dagster job previewed and loaded two real 2026 Form ADV
+deliveries into 101 previously empty tables on isolated PostgreSQL 17.12.
+Both previews reported ready schemas. Each apply downloaded 101 files,
+inserted the accepted rows in one attempt and deleted nothing. The two load
+IDs and 202 actions matched the selected archives and Dagster runs.
+
+| Period | Accepted | Rejected | Preparation | Transaction | Manager | CLI wall time | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| January | 278,192 | 1 | 1.887 s | 1.076 s | 3.016 s | 5.792 s | 279 MiB |
+| March | 1,668,449 | 24 | 7.581 s | 4.408 s | 12.042 s | 14.788 s | 360 MiB |
+
+| Period | Preview / locked planning | Download | Validation | Writer | Audit SQL and archive checks |
+|---|---:|---:|---:|---:|---:|
+| January | 18.9 / 20.4 ms | 447 ms | 1,395 ms | 1,046 ms | 21.4 ms |
+| March | 20.3 / 19.7 ms | 562 ms | 6,909 ms | 4,365 ms | 28.7 ms |
+
+Each initial load is a single observation. Manager time includes planning,
+file preparation and the transaction. CLI time includes Dagster startup.
+Peak RSS is the largest child process reported by the CLI harness. Bronze
+tables and indexes occupied 449.2 and 14.0 MiB after March. Cluster WAL grew
+75.1 and 427.2 MiB over the two CLI windows, including concurrent activity.
+
+Independent PostgreSQL reads verified source lineage and recomputed all
+202 content checksums over 1,946,641 rows after both loads. January also
+matched before March. The lake, ingestion inventory and DDL history stayed
+unchanged. January's immediate repeat took 61.7 ms in the manager. Repeating
+January and March after both loads took 63.8 and 59.2 ms respectively.
+All three no-ops fetched no files, wrote no rows and left audit history intact.
+
+| Load window | Availability samples | Availability p95 | Audit samples | Audit p95 |
+|---|---:|---:|---:|---:|
+| January | 61 | 0.94 ms | 60 | 3.95 ms |
+| March | 151 | 0.72 ms | 151 | 3.44 ms |
+
+Independent connections sampled two tables per period at a 100 ms target
+interval with boundary reads. The audit probe checked physical lineage and
+period totals. A separate 150 samples of January during March all saw the
+original confirmation (p95 8.74 ms). All 361 audit samples were valid.
+No probe recorded a timeout, error or lock wait. Short waits can escape polling.
+
+#### Benchmark fingerprints
+
+**4E.2b.2b.2a** — On isolated synthetic correction baselines, the verifier
+read the baseline rows while leaving the correction pending. Total time
+includes local fixture regeneration, archive construction and lake checks.
+
+| Baseline | Rows | Verification | Physical checksum reads | Peak process RSS |
+|---|---:|---:|---:|---:|
+| Small | 100,000 | 2.388 s | 0.437 s | 197 MiB |
+| Medium | 1,000,000 | 21.736 s | 4.216 s | 270 MiB |
+
+The small repeat took 2.324 s with 0.458 s spent reading and hashing rows.
+The small memory figure covers these first two runs. After adding stricter
+DDL history checks, a third small verification took 2.676 s with 0.564 s for
+checksums. All three produced the same logical digest. The medium measurement
+includes the stricter checks. All 11 tiny scenarios passed verification.
+A separate test replaced NULL with empty text without changing row count
+and the verifier rejected the new content. These measurements exclude
+offline comparison and any timed replacement workload.
 
 ### Phase 2 — Validate Form D on real archives
 

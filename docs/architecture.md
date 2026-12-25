@@ -41,7 +41,7 @@ flowchart LR
     raw -.-> rejects
     bronze -->|manifest| ops
     ops -->|manual schema preparation| pgb
-    bronze -. Dagster load assets planned .-> pgb
+    bronze -->|manual Dagster load| pgb
     pgb --> stg --> marts --> bi
 
     classDef planned stroke-dasharray: 5 5
@@ -338,6 +338,26 @@ table transactions and 202 linked events. Manager time was 746 ms for initial
 preparation and a median of 61 ms per month on the 11-month second pass, which
 required no DDL. A schema `noop` can coexist with an `initial` data load.
 
+### Manual bronze loading
+
+The unscheduled [warehouse job](../src/pe_platform/assets/warehouse_load.py)
+exposes `warehouse_bronze_load_job` with one op, `load_bronze_period`.
+Both manual jobs share [period and replay validation](../src/pe_platform/assets/common.py).
+Require a source and valid period. Omit both archive fields for latest or
+supply both for replay. The [default preview](../README.md#load-a-bronze-period)
+reads metadata only. A blocked schema fails the preview.
+
+Apply passes the Dagster run ID to the load manager. The op adds no retries.
+Summary metadata includes actual revision, load IDs, writes, plan and file
+preparation times, transaction stages, retries and recovery. Download counters
+cover completed preparations across attempts. Stage timings overlap with
+their enclosing totals. Table detail remains in PostgreSQL. Expose unresolved
+candidate IDs and error classes without logging driver messages or source rows.
+
+The [January and March deployment](roadmap.md#first-adv-warehouse-loads)
+used the CLI in isolation. No ingestion schedule invokes the job. Source
+warehouse assets and their materialization metadata remain planned for PR 5.
+
 ### Parquet input preparation
 
 The [input reader](../src/pe_platform/warehouse/inputs.py) takes a load plan and
@@ -509,6 +529,23 @@ current ID and supersession. A recovered load has unknown `transaction_ms`
 because the client missed commit completion. [Tests](roadmap.md#commit-recovery-verification)
 cover a surviving worker. A process crash loses the in-memory candidate.
 
+### Verifying benchmark baselines
+
+The [benchmark CLI](../scripts/benchmarks/README.md) separates preparation
+from verification. Verification refuses missing objects and buckets. Hold
+the fixture, shared schema and exclusive period locks across the pending plan
+and the repeatable-read evidence snapshot. Use read-only database transactions.
+Check publication history and lake bytes, then compare physical counts,
+lineage, declared columns, indexes, audit actions and original suppliers
+with the scenario. Recompute accepted content checksums one table at a time.
+
+Write a versioned report with normalized dataset, lake, schema, physical,
+audit and pending workload sections. Hash each section and the ordered
+digest map. Replace generated load IDs with logical step numbers and keep
+event order. Local IDs, timings, settings and storage statistics remain
+outside logical digests. Publish the complete report to a new path. Offline
+comparison and benchmark eligibility follow in PR 4E.2b.2b.2b.
+
 ### Measuring warehouse writes
 
 The [observer](../scripts/benchmarks/README.md) uses read-only connections independent of the
@@ -554,9 +591,9 @@ the generator's expected actions and write counts.
 Leave the last workload pending. Initial loads start without bronze tables.
 Unchanged reruns start with A loaded. Corrections and reissues start with A
 loaded and B published, including any outstanding column addition. Replay
-starts with B loaded and A requested explicitly. A prepared report does
-not certify value-level equivalence. Independent checksum and fingerprint
-comparison follows in PR 4E.2b.2b.2.
+starts with B loaded and A requested explicitly. A prepared report still
+requires [independent verification](#verifying-benchmark-baselines) before
+offline comparison in PR 4E.2b.2b.2b.
 
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back

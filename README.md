@@ -14,21 +14,19 @@ flowchart LR
         pgb --> stg["staging (dbt)"] --> marts["marts (dbt)"]
     end
     bronze -->|manifest| ops
-    bronze -. Dagster load assets planned .-> pgb
+    bronze -->|manual Dagster load| pgb
     marts --> bi["Superset"]
 
     classDef planned stroke-dasharray: 5 5
     class stg,marts planned
 ```
 
-Dagster orchestrates ingestion and schema preparation. In an isolated deployment,
-11 months of Form ADV manifests produced **101 empty tables, 101 period indexes
-and 202 audit events**. The [complete rerun](docs/roadmap.md#adv-schema-deployment)
-left every object unchanged. The [Parquet input reader](docs/roadmap.md#adv-input-verification)
-validated 5,119,064 accepted rows across 1,111 files. In a separate
-[synthetic PostgreSQL check](docs/roadmap.md#atomic-load-verification), the loader
-committed a correction and its audit together, replacing one table-period and
-reusing 19. The warehouse Dagster assets and dashed layers are planned.
+Dagster loaded **1,946,641 Form ADV rows into 101 PostgreSQL tables** from
+January and March 2026 in an [isolated deployment](docs/roadmap.md#first-adv-warehouse-loads).
+All 202 table-period checksums matched the published data. Repeating the loads
+downloaded no files and rewrote no rows. In a separate [synthetic correction](docs/roadmap.md#atomic-load-verification),
+the loader replaced one table-period and reused 19. Warehouse loads are manual.
+Scheduled warehouse assets and the dashed layers are planned.
 
 ## Run
 
@@ -207,6 +205,41 @@ in the same read-only snapshot. It never downloads files, executes DDL or loads 
 `schema.retained_columns` lists established columns omitted by the incoming headers.
 For example, an older replay keeps columns added later. A missing target, incomplete
 inventory or inconsistent load provenance still exits with an error before a report.
+
+## Load a bronze period
+
+After publication, open `warehouse_bronze_load_job` in Dagster Launchpad.
+Preview the latest delivery with this configuration.
+
+```yaml
+ops:
+  load_bronze_period:
+    config:
+      source: form_adv
+      period: "2026-01"
+      dry_run: true
+```
+
+For the CLI, save it as `load.yaml` and run the following command in Bash.
+
+```sh
+docker compose exec -T dagster-webserver dagster job execute -m pe_platform.definitions -j warehouse_bronze_load_job -c /dev/stdin < load.yaml
+```
+
+In Dagster **Runs**, review the `STEP_OUTPUT` event for the selected archive,
+proposed schema changes and estimated writes. The CLI does not print it. Preview
+is the default. Set `dry_run: false`
+to prepare any missing objects and load the latest publication at locked
+replanning time. The target can change after preview. For an explicit
+historical replay, supply both `file_name` and `version` under `config`.
+Replay can replace newer data and always records a successful confirmation.
+
+Check the resulting load ID, row counts, retries and timings in the step output.
+An ordinary `noop` keeps the current load ID and creates no new audit record.
+For an unresolved commit, [inspect the candidate ID](#audit-warehouse-loads)
+and Dagster run before attempting another load. Earlier schema changes may
+already have committed. Form D uses a quarter such as `2026-Q1` and still
+awaits real-data verification.
 
 ## Audit revisions
 
