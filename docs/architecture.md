@@ -602,6 +602,14 @@ starts with B loaded and A requested explicitly. A prepared report still
 requires [independent verification](#verifying-benchmark-baselines) before
 [offline comparison](../scripts/benchmarks/README.md#compare-two-baselines).
 
+[Compare strategies](../scripts/benchmarks/README.md#compare-load-strategies)
+through the same load manager by changing only the plan. The full strategy
+replaces tables the planner would reuse or skip. Keep it in the benchmark tools.
+Start every run from a file copy of the verified baseline database, with
+autovacuum off and a checkpoint first. Check rows, checksums, history and reader
+snapshots after each run. Keep selective loading as the only production
+strategy, based on the [measured results](roadmap.md#load-strategy-comparison).
+
 Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
 around the workload. Background activity can contribute bytes and rolled-back
 writes still generate WAL. Record an idle window separately. See the

@@ -165,9 +165,39 @@ for that side. A pair is `eligible` when all three checks hold.
   first workload changes its own baseline.
 
 Exit code 0 means eligible, 1 not eligible and 2 an invalid report. Autovacuum
-can shrink and analyze one baseline but not its peer. Prepare and verify both
-projects again in that case. Reports do not record hardware, commit or cache
-state. Keep those equal when timing.
+can shrink and analyze one baseline but not its peer, so the overlay disables
+it. Prepare projects created before that change again. Reports do not record
+hardware, commit or cache state. Keep those equal when timing.
+
+## Compare load strategies
+
+Run one scenario from Bash with an idle machine and an output directory outside
+the checkout. This example times five loads per strategy after three forced rollbacks.
+
+```bash
+bash scripts/benchmarks/compare_strategies.sh small-correction medium 5 "$out" 3
+docker compose run --rm -T --no-deps -v ./scripts/benchmarks:/app/scripts/benchmarks:ro \
+  dagster-webserver python scripts/benchmarks/strategy.py summarize < "$out/runs.jsonl"
+```
+
+`selective` is the production load. `full` runs the same load manager but
+replaces every table of the period, including unchanged ones. It exists only
+in this tool. Supported scenarios start with A loaded and keep their row counts:
+`unchanged`, `identical-reissue`, `small-correction`, `large-correction`,
+`reject-only`, `column-reorder` and `schema-addition`.
+
+The script prepares one project per strategy and stops unless the pair is
+eligible. It keeps the verified database as `baseline` and recreates `warehouse`
+from a file copy before each run, then checkpoints. Strategies alternate order.
+Use new projects for each invocation of the same scenario and preset. The
+script stops its containers but keeps their volumes.
+
+Each run fails unless the reader saw only complete old or new snapshots, the
+write counts match the scenario, untouched tables keep their `xmin`, and every
+table matches its published checksum. A rollback raises after the audit inserts
+and must leave revision A in place. Timed work runs in a child process.
+`elapsed_ms` covers the load manager, `wall_ms` adds Python startup and
+`peak_mib` is the child's peak memory. The summary lists median, minimum and maximum.
 
 ## Observe PostgreSQL
 

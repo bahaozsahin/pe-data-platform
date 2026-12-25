@@ -3,7 +3,8 @@
 **Phase 1 in progress.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
-Next, compare load strategies in 4E.2c.
+[Selective loading](#load-strategy-comparison) beat full replacement in every
+tested scenario. Next, evaluate replay identity and deep verification in PR 4D.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -162,15 +163,15 @@ when splitting a phase into PRs.
 - [x] **4E.2b.2b.2b** [Compare saved reports offline](#offline-baseline-comparison). Validate format and digests,
   identify field-level differences and separate logical equivalence from
   performance comparability before admitting a pair to the benchmark.
-- [ ] **4E.2c** Compare selective loading with full-period replacement after the
+- [x] **4E.2c** [Compare selective loading](#load-strategy-comparison) with full-period replacement after the
   ADV deployment. Record dataset size, hardware, commit and repeated timings.
   Measure end-to-end duration, transaction time, rows deleted and copied, tables
   skipped, PostgreSQL write-ahead log (WAL) bytes and peak memory in an isolated stack.
-- [ ] **4E.2c** Poll from a separate connection through commit and forced rollback. Record reader
+- [x] **4E.2c** Poll from a separate connection through commit and forced rollback. Record reader
   latency, lock waits, timeouts and errors. Verify each snapshot shows a complete old or
   new period and that rollback preserves the previous revision. Report schema changes
   separately because they can block readers.
-- [ ] **4E.2c** Require identical analytical results to full replacement, zero bronze writes on
+- [x] **4E.2c** Require identical analytical results to full replacement, zero bronze writes on
   unchanged reruns and zero rewrites of unaffected table-periods. Report measured savings
   and regressions before setting performance thresholds.
 
@@ -581,6 +582,53 @@ from real isolated projects gave these results.
 In the third pair, tables took 778,240 or 786,432 bytes after autovacuum and 1,212,416
 bytes before it. Only the smaller tables had been analyzed. Verification
 also refused an older project whose final workload had already run.
+
+#### Load strategy comparison
+
+**4E.2c** — Selective loading was compared with replacing the whole period on
+50 synthetic tables of 20,000 rows (seed 42). Both strategies used the same load
+manager and started each run from a copy of the same verified baseline.
+All five project pairs were eligible. The host had an Intel Core i9-14900HX with
+32 logical CPUs and 15.5 GiB available to Docker. PostgreSQL was 17.12 and the
+commit `6a3074e`. Values are medians of five runs, with the range for load time.
+
+| Scenario | Strategy | Load time | Transaction | Rows deleted and copied | Tables reused | WAL |
+|---|---|---:|---:|---:|---:|---:|
+| Unchanged | Selective | 0.041 s (0.040–0.042) | 0.001 s | 0 | No-op | 0 MiB |
+| | Full | 5.246 s (5.180–5.681) | 2.213 s | 1,000,000 | 0 | 374.9 MiB |
+| Identical reissue | Selective | 0.322 s (0.314–0.342) | 0.282 s | 0 | 50 | <0.1 MiB |
+| | Full | 5.454 s (5.418–5.804) | 2.380 s | 1,000,000 | 0 | 383.4 MiB |
+| Small correction, 1 table | Selective | 0.495 s (0.485–0.521) | 0.330 s | 20,000 | 49 | 7.7 MiB |
+| | Full | 5.502 s (5.451–5.510) | 2.281 s | 1,000,000 | 0 | 382.6 MiB |
+| Large correction, 38 tables | Selective | 4.252 s (4.144–4.353) | 1.896 s | 760,000 | 12 | 290.8 MiB |
+| | Full | 5.439 s (5.315–5.545) | 2.341 s | 1,000,000 | 0 | 382.6 MiB |
+
+Selective loading was about 11 times faster for the small correction and 22%
+faster for the large one. No scenario regressed. Python startup added about
+0.4 s to every run. Peak memory was about 150 MiB for both strategies when
+files were loaded and 99 MiB when selective loading needed none.
+
+Every committed run matched the published checksum of all 50 tables, so both
+strategies gave identical results. Unaffected tables kept their original rows
+and transaction IDs. The unchanged selective rerun wrote no bronze rows. Six
+forced rollbacks after the audit inserts, three per strategy, left revision A
+and its history intact.
+
+An independent reader checked one changed and one unaffected table with their
+audit every 20 ms, plus boundary reads. For identical reissues and unchanged
+runs it used the first and last tables. All 8,642 samples in the table and the
+rollbacks showed a complete old or new period, with no timeouts, errors or lock
+waits. Median p95 latency was between 8.5 and 9.3 ms for both strategies. The
+slowest sample took 37.1 ms, during a full replacement.
+
+**Schema change.** Adding a column to one table is reported separately because
+`ALTER TABLE` can block readers. Load time was 0.527 s selective (0.502–0.611)
+and 5.333 s full (5.275–5.669). Among 1,712 samples the lock monitor caught four
+brief waits. None timed out and the slowest read took 18.3 ms.
+
+These results cover one synthetic dataset on one machine. Autovacuum was off,
+storage growth from deleted rows was not measured, and the checkpoint before
+each run raises WAL for both strategies. No performance threshold is set yet.
 
 ### Phase 2 — Validate Form D on real archives
 
