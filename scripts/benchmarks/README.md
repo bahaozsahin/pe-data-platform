@@ -141,7 +141,33 @@ Supplier and pending load references use one-based historical step numbers.
 The environment records local IDs, settings, statistics availability and
 relation sizes outside the logical fingerprint. Exclude verification from
 workload timings. Verifying one environment does not certify another.
-Offline comparison and detailed differences follow in PR 4E.2b.2b.2b.
+
+## Compare two baselines
+
+Compare two saved reports before using their projects as a benchmark pair.
+The command needs no database or lake.
+
+```bash
+bench cp "$out/left.json" dagster-webserver:/tmp/left.json
+bench cp "$out/right.json" dagster-webserver:/tmp/right.json
+bench exec -T dagster-webserver python scripts/benchmarks/compare.py /tmp/left.json /tmp/right.json
+```
+
+It recomputes every digest and refuses incomplete, altered or unsupported
+reports. Digests detect damage, not deliberate forgery. The JSON result lists
+each differing field with both values. A field missing on one side has no value
+for that side. A pair is `eligible` when all three checks hold.
+
+- `logically_equivalent`: all six evidence sections match.
+- `performance_comparable`: PostgreSQL settings, table and index sizes, and
+  statistics availability match exactly.
+- `separate_projects`: the reports come from different projects, because the
+  first workload changes its own baseline.
+
+Exit code 0 means eligible, 1 not eligible and 2 an invalid report. Autovacuum
+can shrink and analyze one baseline but not its peer. Prepare and verify both
+projects again in that case. Reports do not record hardware, commit or cache
+state. Keep those equal when timing.
 
 ## Observe PostgreSQL
 
