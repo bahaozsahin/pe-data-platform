@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import dagster as dg
 import pyarrow as pa
@@ -8,6 +9,8 @@ from psycopg import sql
 from pe_platform import storage
 from pe_platform.assets import common, warehouse_load
 from pe_platform.definitions import defs
+from pe_platform.warehouse.load_manager import LoadBusy
+from pe_platform.warehouse.planner import PlanningError
 from pe_platform.warehouse.recovery import UnresolvedLoadCommit
 
 OP = "load_bronze_period"
@@ -47,6 +50,14 @@ def test_safe_failure_and_no_outer_retries(monkeypatch, uncertain):
     error = result.failure_data_for_node(OP).error.to_string()
     assert result.run_id in error and "sensitive-row-value" not in error
     assert ("verify load 184" in error) == uncertain
+
+
+@pytest.mark.parametrize("error", [PlanningError("no published target"), LoadBusy("period busy")])
+def test_failure_explains_planning_and_lock_errors(monkeypatch, error):
+    monkeypatch.setattr(warehouse_load, "manage_load", Mock(side_effect=error))
+    result = execute(dry_run=False)
+    assert not result.success
+    assert str(error) in result.failure_data_for_node(OP).error.to_string()
 
 
 def test_preview_apply_noop_replay_and_drift(connect, delivery, monkeypatch):

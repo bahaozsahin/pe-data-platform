@@ -157,6 +157,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.command == "verify") != bool(args.output):
         parser.error("--output is required for verify and invalid for prepare")
+    if args.output and args.output.exists():
+        parser.error(f"{args.output} already exists")
     if args.command == "prepare":
         print(json.dumps(prepare(args.dataset, args.target)))
     else:
