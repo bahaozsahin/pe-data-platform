@@ -66,6 +66,9 @@ flowchart LR
     marts --> dash["Dashboard · Superset"]
 ```
 
+The layers follow the medallion pattern: `bronze` is bronze, `staging` is silver and `marts` is gold.
+The last two use dbt's usual names.
+
 Dagster runs these steps and shows how each table is built:
 
 ![Dagster lineage from the raw Form D files to the two final tables, with all checks passed](docs/images/dagster-lineage.png)
