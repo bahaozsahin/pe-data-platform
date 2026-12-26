@@ -197,3 +197,4 @@ database. [CI](.github/workflows/ci.yml) runs them all.
 - [Architecture](docs/architecture.md): layers, contracts and the reasons behind decisions
 - [Roadmap](docs/roadmap.md): what is done, how it was verified, and Form ADV fund data next
 - [Contributing](CONTRIBUTING.md)
+- [MIT licence](LICENSE)
