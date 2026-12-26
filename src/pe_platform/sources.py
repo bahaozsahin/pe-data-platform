@@ -48,7 +48,7 @@ def sec_headers() -> dict[str, str]:
 
 
 def adv_headers() -> dict[str, str]:
-    return {"User-Agent": "pe-data-platform/0.1"}
+    return {"User-Agent": "pe-data-platform/1.0"}
 
 
 def parse_adv_catalogue(catalogue: dict, start_year: int) -> list[RemoteFile]:

@@ -49,7 +49,7 @@ def delivery(connect, monkeypatch):
         for name, data in tables.items():
             entry = manifest.build_manifest(
                 record, name, "csv", data, (rejects or {}).get(name, []),
-                origin="live", run_id="t"
+                run_id="t",
             )
             entries.append(entry)
             for col, value in (("_source_file", "jan"), ("_source_version", version)):

@@ -5,9 +5,9 @@ Add a source or layer as a module in `pe_platform.assets` exposing `assets`, `ch
 """
 import dagster as dg
 
-from pe_platform.assets import dbt, form_adv, form_d, maintenance, warehouse_load
+from pe_platform.assets import dbt, form_adv, form_d, warehouse_load
 
-MODULES = [form_adv, form_d, dbt, maintenance, warehouse_load]
+MODULES = [form_adv, form_d, dbt, warehouse_load]
 
 defs = dg.Definitions(
     assets=[a for m in MODULES for a in m.assets],

@@ -78,6 +78,10 @@ services:
     build: {context: ., dockerfile: docker/dagster/Dockerfile}
     command: dagster-webserver -h 0.0.0.0 -p 3000 -m pe_platform.definitions
     ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:3000/server_info')"]
+      interval: 5s
+      retries: 30
 
   dagster-daemon:
     <<: *dagster
@@ -86,7 +90,8 @@ services:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       seaweedfs: {condition: service_healthy}
-      dagster-webserver: {condition: service_started}
+      # Both create Dagster's tables on a new volume, and the slower one would crash.
+      dagster-webserver: {condition: service_healthy}
 
   superset:
     profiles: [bi]

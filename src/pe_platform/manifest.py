@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
-from typing import Literal
 from urllib.parse import quote
 
 import pyarrow as pa
@@ -78,7 +77,6 @@ def build_manifest(
     table: pa.Table,
     rejects: Sequence[Sequence[str]],
     *,
-    origin: Literal["live", "reconstructed"],
     run_id: str,
 ) -> dict:
     """Call before adding lineage columns. Postgres supplies the recording time."""
@@ -101,6 +99,6 @@ def build_manifest(
         "content_sha256": content_sha256(table),
         "rejects_sha256": rejects_sha256(rejects),
         "checksum_version": CHECKSUM_VERSION,
-        "manifest_origin": origin,
+        "manifest_origin": "live",
         "run_id": run_id,
     }
