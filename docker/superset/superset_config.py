@@ -11,3 +11,10 @@ CACHE_CONFIG = {
     "CACHE_DEFAULT_TIMEOUT": 3600,
 }
 DATA_CACHE_CONFIG = CACHE_CONFIG
+
+
+def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
+    """Add the warehouse password at connect time, so Superset never stores or exports it."""
+    if (uri.username, uri.host) == ("bi_reader", "postgres"):
+        uri = uri.set(password=os.environ["BI_READER_PASSWORD"])
+    return uri, params

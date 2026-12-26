@@ -1,0 +1,29 @@
+slice_name: By fund type
+description: Fund type is only reported for pooled investment funds.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  adhoc_filters: []
+  groupby:
+  - fund_type
+  query_mode: aggregate
+  metrics:
+  - new_notices
+  - amendments
+  - issuers
+  - median_amount_sold
+  - nothing_sold_yet
+  timeseries_limit_metric: new_notices
+  order_desc: true
+  row_limit: 100
+  server_pagination: false
+  table_timestamp_format: smart_date
+  show_cell_bars: false
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 70222e94-16ee-51ff-b941-c9758c22d77d
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

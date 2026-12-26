@@ -1,0 +1,19 @@
+slice_name: New notices
+description: First filings of an offering.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: new_notices
+  y_axis_format: ',d'
+  subheader: First filings of an offering
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 7804f795-7233-55e3-9cce-b52ad9f1056b
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

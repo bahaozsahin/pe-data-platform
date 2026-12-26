@@ -1,0 +1,19 @@
+slice_name: Issuers
+description: Different primary issuers of new notices and amendments.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: issuers
+  y_axis_format: ',d'
+  subheader: In new notices and amendments
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 1998278b-9914-56be-93ba-516961f28848
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

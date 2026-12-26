@@ -70,6 +70,23 @@ Each run also records rows, missing values and the newest quarter in the `source
 check of each staging table. It [warns about unusual values](docs/architecture.md#source-period-tracking)
 and never blocks a build.
 
+## Fundraising dashboard
+
+Build the marts first. Then start Superset and load the dashboard:
+
+```
+docker compose --profile bi up -d --build
+docker compose exec superset superset import-directory -o /app/dashboards
+```
+
+Open http://localhost:8088/superset/dashboard/form-d-fundraising/. It shows new notices,
+amendments, issuers and the median amount sold, with filters for quarter, industry and
+fund type. Charts are cached for an hour, so use **Refresh dashboard** after `dbt_job`.
+
+The import replaces edits made in Superset. To keep an edit, export the dashboard from
+Superset and replace the files in [`docker/superset/dashboards/`](docker/superset/dashboards).
+See the [dashboard rules](docs/architecture.md#fundraising-dashboard).
+
 ## Backfill historical manifests
 
 For archives converted before revision-specific publication, launch
