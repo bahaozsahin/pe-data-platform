@@ -1,6 +1,6 @@
 # Roadmap
 
-**Phases 1 to 6 done.** [All 11 ADV months](#full-adv-deployment) are loaded
+**Phases 1 to 7 done.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
@@ -11,7 +11,8 @@ The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now l
 revisions into Postgres. [Form D staging](#form-d-staging-verification) and the [marts](#form-d-marts-verification)
 are built with dbt, and the [dashboard](#fundraising-dashboard-verification) runs on them.
 The [whole pipeline](#pipeline-verification) was verified from a clean clone. The
-[README](../README.md) documents v1.0. Next, tag the release.
+[README](../README.md) documents v1.0, released as [v1.0.0](https://github.com/bahaozsahin/pe-data-platform/releases/tag/v1.0.0).
+Next, model Form ADV.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -872,7 +873,7 @@ covered: the daily schedules and a correction published by the SEC itself.
 - [x] Show the implemented pipeline and model lineage. Include an example query, metric
   definitions, quality checks, known limitations and recovery steps.
 - [x] Check the instructions from a fresh clone.
-- [ ] Tag v1.0 and link the release to the verified commit.
+- [x] Tag [v1.0.0](https://github.com/bahaozsahin/pe-data-platform/releases/tag/v1.0.0) and link the release to the verified commit.
 
 **Done when** a reader can recreate the dashboard and trace one displayed figure back
 through the mart, staging model and bronze table to an SEC filing.
