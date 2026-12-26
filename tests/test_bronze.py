@@ -3,10 +3,15 @@
 import hashlib
 import io
 import zipfile
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from unittest.mock import Mock
 from uuid import uuid4
 
 import dagster as dg
+import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -51,6 +56,69 @@ def lake(monkeypatch):
     monkeypatch.setattr(storage, "s3", lambda: objects)
     monkeypatch.setattr(storage, "bucket", lambda: "test")
     return objects
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    """A local web server. Each request takes the next (status, body)."""
+    replies = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, body = replies.pop(0)
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(ingest._fetch.retry, "sleep", lambda seconds: None)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}/a.zip", replies
+        server.shutdown()
+
+
+def test_download_records_only_a_complete_stored_archive(lake, upstream, monkeypatch, connect):
+    url, replies = upstream
+    source, good = uuid4().hex, archive("id\n1\n")
+    remote = RemoteFile(source, "a.zip", "Q1", "A", url, "etag", "A", None, size=len(good))
+    damaged = good.replace(b"id\n1\n", b"id\n2\n", 1)  # Stored uncompressed, so the CRC is now wrong.
+
+    def download(*answers, remote=remote):
+        replies[:] = answers
+        ingest.download(remote, {}, "run")
+
+    def records():
+        with connect() as conn:
+            return conn.execute(
+                "SELECT raw_key, sha256, size_bytes FROM ops.ingestion_file WHERE source=%s",
+                (source,)).fetchall()
+
+    with pytest.raises(ValueError, match="expected .* bytes"):
+        download((200, good + b"x"))
+    with pytest.raises(ValueError, match="corrupt member"):
+        download((200, damaged))
+    with pytest.raises(httpx.HTTPStatusError):  # A missing file is not worth a retry.
+        download((404, b""), (200, good))
+    with monkeypatch.context() as patch:
+        patch.setattr(lake, "upload_file", Mock(side_effect=OSError("lake is down")))
+        with pytest.raises(OSError, match="lake is down"):
+            download((200, good))
+    assert (dict(lake), records()) == ({}, [])
+
+    key = f"raw/{source}/period=Q1/version=A/a.zip"
+    expected = [{"raw_key": key, "sha256": hashlib.sha256(good).hexdigest(),
+                 "size_bytes": len(good)}]
+    download((503, b"busy"), (200, good))
+    assert (dict(lake), records()) == ({key: good}, expected)
+    download((200, good))  # Another run got here first.
+    with pytest.raises(ValueError, match="Conflicting archive"):
+        other = archive("id\n3\n")
+        download((200, other), remote=replace(remote, size=len(other)))
+    assert (dict(lake), records()) == ({key: good}, expected)
 
 
 def test_bad_archive_and_reject_gate_publish_nothing(lake):

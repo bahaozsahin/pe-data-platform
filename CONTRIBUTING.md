@@ -37,7 +37,7 @@ Rules for anyone changing this repo, human or agent. Design rules live in
 
 - The author (usually an agent) opens the PR, reviews its own diff, fixes what it finds, and
   fills in the template. **Agents never merge.** The owner reviews and merges.
-- CI must pass: `ruff check` and `pytest`.
+- CI must pass: `ruff check`, `pytest`, the migration checks and the image builds.
 - **Squash merge** only, so each PR is one commit on `main`. The PR title becomes the commit
   message: `<type>: <what changed>`.
 - Prove it works: paste test output, and a Dagster run result when pipeline behaviour changes.

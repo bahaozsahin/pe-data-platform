@@ -25,6 +25,12 @@ jobs:
           docker compose --env-file .env.example run --rm -e 'DATABASE_URL=postgres://warehouse@postgres/publication_test?sslmode=disable&search_path=ops' migrate
           PUBLICATION_TEST_HOST=127.0.0.1 pytest -q tests scripts/benchmarks
 
+  images:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: docker compose --env-file .env.example --profile bi build
+
   migrations:
     runs-on: ubuntu-24.04
     steps:
