@@ -88,6 +88,18 @@ def test_parse_keeps_text_and_separates_bad_rows():
     assert rejects == [["2"]]
 
 
+def test_unclosed_quote_never_swallows_rows():
+    rows = [f"{2000000 + i},name{i},x\r\n" for i in range(5)]
+    free_text = '2000009,"First line\r\n2024, then 12 more\r\n",x\r\n'
+    good = "FilingID,name,flag\r\n" + "".join(rows)
+    table, rejects = ingest.parse_table((good + free_text).encode(), ",")
+    assert (table.num_rows, rejects) == (6, [])
+    for closing in ("", '2000008,mid",x\r\n'):  # Up to the end of the file, or to a later quote.
+        data = good + '2000007,"broken,x\r\n' + "".join(rows) + closing
+        with pytest.raises(ValueError, match="Unclosed quote .* lines 7-1[23]"):
+            ingest.parse_table(data.encode(), ",")
+
+
 def test_form_d_tsv_keeps_padding_blanks_and_quotes():
     """Shapes seen in the real 2025-2026 archives. Staging cleans them, bronze must not."""
     data = (

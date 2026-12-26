@@ -6,13 +6,15 @@ import zipfile
 from pathlib import Path
 from uuid import uuid4
 
+import dagster as dg
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from botocore.exceptions import ClientError
 
 from pe_platform import bronze, ingest, storage
-from pe_platform.assets import maintenance
+from pe_platform.assets import common, maintenance
+from pe_platform.sources import RemoteFile
 
 
 class Lake(dict):
@@ -23,6 +25,9 @@ class Lake(dict):
 
     def download_file(self, bucket, key, path):
         Path(path).write_bytes(self[key])
+
+    def close(self):
+        pass
 
     def upload_file(self, path, bucket, key):
         self[key] = Path(path).read_bytes()
@@ -219,3 +224,62 @@ def test_backfill_recovery_and_provenance(legacy_source, lake, monkeypatch, conn
     monkeypatch.setattr(storage, "s3", lambda: pytest.fail("rerun accessed S3"))
     assert bronze.publish(b, ingest.form_d_table_name, "\t", "stale", backfill=True) is None
     assert backfill(dry_run=False).success
+
+
+def test_one_bad_file_stops_no_other_until_a_newer_version_works(lake, monkeypatch, connect):
+    source = uuid4().hex
+    monkeypatch.setitem(common.BRONZE_FORMATS, source, (ingest.form_d_table_name, "\t"))
+    good, bad = "id\tname\n1\tA\n", "id\tname\n1\n"
+
+    def remote(version, period):
+        return RemoteFile(source, f"{period}.zip", period, version, "url", "etag", version, None)
+
+    files = {remote("A", "Q1"): bad, remote("A", "Q2"): None, remote("A", "Q3"): good}
+
+    def download(remote, headers, run_id):
+        if files[remote] is None:
+            raise OSError("no route")
+        key = f"{remote.period}/{remote.version}"
+        raw = lake[key] = archive(files[remote])
+        with connect() as conn:
+            conn.execute(
+                """INSERT INTO ops.ingestion_file
+                   (source,file_name,version,period,raw_key,size_bytes,sha256,downloaded_at,
+                    source_marker_type,source_marker)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,clock_timestamp(),'etag',%s)""",
+                (source, remote.name, remote.version, remote.period, key, len(raw),
+                 hashlib.sha256(raw).hexdigest(), remote.version),
+            )
+
+    @dg.asset
+    def raw(context: dg.AssetExecutionContext):
+        return common.download_new(context, source, list(files), {})
+
+    @dg.asset(deps=[raw])
+    def lake_bronze(context: dg.AssetExecutionContext):
+        return common.load_bronze(context, source)
+
+    @dg.asset(deps=[lake_bronze])
+    def loaded(context: dg.AssetExecutionContext):
+        return common.load_warehouse(context, source)
+
+    monkeypatch.setattr(ingest, "download", download)
+    monkeypatch.setattr(storage, "s3_client", lambda: lake)
+
+    def run():
+        result = dg.materialize([raw, lake_bronze, loaded], raise_on_error=False)
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT period, version FROM ops.current_warehouse_revision WHERE source=%s"
+                " ORDER BY period", (source,)).fetchall()
+        error = "" if result.success else result.failure_data_for_node("loaded").error.to_string()
+        return [(r["period"], r["version"]) for r in rows], error
+
+    done, error = run()
+    assert done == [("Q3", "A")]
+    assert "'Q1.zip (A)': 'ValueError'" in error and "'Q2.zip (A)': 'OSError'" in error
+    # The corrected Q1 arrives. The broken version is tried again but no longer fails the run.
+    files.update({remote("B", "Q1"): good, remote("A", "Q2"): good})
+    assert run() == ([("Q1", "B"), ("Q2", "A"), ("Q3", "A")], "")
+    assert [r["version"] for r in storage.pending_bronze(source)] == ["A"]
+    assert run()[1] == ""

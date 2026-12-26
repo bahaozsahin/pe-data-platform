@@ -950,6 +950,15 @@ An incompatible or missing checksum cannot establish that source data changed.
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
 
+**Failures.** One bad file must not hold back the others. The download and bronze steps log it,
+continue, and list it as `failed` in their metadata. The last step of the job loads what it can,
+then fails the run and names every failed file. Each run tries the file again. A broken version
+stops failing the run once a newer one of its period is published.
+
+**Interrupted runs.** At most two runs execute at once. Dagster cannot tell that a crash killed a
+run, so [`dagster.yaml`](../docker/dagster/dagster.yaml) ends any run after three hours to free its
+slot.
+
 **Code layout.** `src/pe_platform/definitions.py` only collects. Each source or layer is a module in
 `src/pe_platform/assets/` that exposes `assets` and, when it has one, `job` and `schedule`:
 `form_adv.py`, `form_d.py` (raw → bronze → `pg_bronze_*` per source), `common.py` (steps shared by
@@ -977,7 +986,8 @@ Grains and keys are confirmed against real data when each staging model is built
 ## Data quality
 
 - **Ingestion:** archive size checked against the catalogue, zip integrity tested, reject gate
-  (fails above 1% malformed with more than 20 rows, or at 50%).
+  (fails above 1% malformed with more than 20 rows, or at 50%). An ADV value that contains the
+  start of another filing's row also fails the file, because an unclosed quote swallowed that row.
 - **Load:** row counts in `bronze.*` per period must equal `ops.ingestion_file.bronze_rows`.
 - **dbt:** `unique` and `not_null` on every key, `relationships` on every foreign key,
   `accepted_values` on coded fields.

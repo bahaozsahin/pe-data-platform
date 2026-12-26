@@ -184,6 +184,8 @@ database. [CI](.github/workflows/ci.yml) runs them all.
 | Problem | What to do |
 |---|---|
 | A job stopped or lost its connection | Run it again. Finished work is skipped. |
+| A new run stays queued after a crash | Cancel the dead runs in Dagster under **Runs**, or wait: they end after three hours. |
+| A run names failed files | Everything else was loaded. See the log of the earlier step. The next run tries them again. |
 | `Set SEC_USER_AGENT in .env` | Set it, then run `docker compose --profile bi up -d`. |
 | `dbt_job` fails a test | Marts that depend on the failed table keep their previous data. Fix the cause and rerun. |
 | The dashboard shows old numbers | Charts are cached for an hour. Use **Refresh dashboard**. |

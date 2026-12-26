@@ -87,6 +87,16 @@ def pending_bronze(source: str, *, backfill=False, period=None) -> list[dict]:
         ).fetchall()
 
 
+def superseded(record: dict) -> bool:
+    """Whether a newer download of the same period is already published."""
+    with warehouse() as conn:
+        return conn.execute(
+            """SELECT EXISTS (SELECT FROM ops.current_bronze_revision
+                              WHERE source = %s AND period = %s AND downloaded_at > %s) AS newer""",
+            (record["source"], record["period"], record["downloaded_at"]),
+        ).fetchone()["newer"]
+
+
 def pending_warehouse(source: str) -> list[str]:
     """Periods whose newest publication was never loaded. A deliberate replay is not pending."""
     with warehouse() as conn:

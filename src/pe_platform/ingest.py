@@ -19,6 +19,9 @@ from pe_platform.sources import RemoteFile
 MAX_REJECT_RATE = 0.01
 REJECT_FLOOR = 20
 csv.field_size_limit(100_000_000)
+# Every ADV row starts with a seven-digit filing ID. One inside a value means that an
+# unclosed quote swallowed the rows after it.
+SWALLOWED_ROW = re.compile(r'\n"?\d{7,8}"?,')
 
 
 def _transient(err: BaseException) -> bool:
@@ -121,7 +124,11 @@ def parse_table(data: bytes, delimiter: str) -> tuple[pa.Table, list[list[str]]]
     if len(set(header)) != len(header):
         raise ValueError(f"Duplicate column names: {header}")
     good, rejects = [], []
+    line = reader.line_num
     for row in reader:
+        if reader.line_num > line + 1 and any(map(SWALLOWED_ROW.search, row)):
+            raise ValueError(f"Unclosed quote swallowed rows in lines {line + 1}-{reader.line_num}")
+        line = reader.line_num
         if row:
             (good if len(row) == len(header) else rejects).append(row)
     columns = list(zip(*good)) if good else [()] * len(header)
