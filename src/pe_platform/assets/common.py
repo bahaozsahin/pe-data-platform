@@ -95,13 +95,20 @@ def load_error(exc: Exception) -> str:
 
 
 def _failed_files(context) -> dict[str, str]:
-    """Files that the download and bronze steps of this run could not process."""
-    failed = {}
-    for entry in context.instance.all_logs(
-        context.run.run_id, of_type=dg.DagsterEventType.ASSET_MATERIALIZATION
-    ):
-        value = entry.asset_materialization.metadata.get("failed")
-        failed.update(value.value if value else {})
+    """Files that the download and bronze steps could not process.
+
+    A run re-executed from its failure skips those steps, so read them from the run it repeats.
+    """
+    failed, done, run = {}, set(), context.run
+    while run:
+        results = [e.asset_materialization for e in context.instance.all_logs(
+            run.run_id, of_type=dg.DagsterEventType.ASSET_MATERIALIZATION)]
+        for result in results:
+            value = result.metadata.get("failed")
+            if value and result.asset_key not in done:
+                failed.update(value.value)
+        done.update(result.asset_key for result in results)
+        run = run.parent_run_id and context.instance.get_run_by_id(run.parent_run_id)
     return failed
 
 

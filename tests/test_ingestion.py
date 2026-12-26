@@ -97,6 +97,11 @@ def test_decode_mixed_encodings(data, text):
     assert ingest.decode(data) == text
 
 
+def test_empty_file_is_named_as_such():
+    with pytest.raises(ValueError, match="Empty file"):
+        ingest.parse_table(b"", ",")
+
+
 def test_unclosed_quote_never_swallows_rows():
     rows = [f"{2000000 + i},name{i},x\r\n" for i in range(5)]
     free_text = '2000009,"First line\r\n2024, then 12 more\r\n",x\r\n'

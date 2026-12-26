@@ -7,6 +7,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -258,6 +259,12 @@ def test_one_bad_file_stops_no_other_until_a_newer_version_works(lake, monkeypat
     done, error = run()
     assert done == [("Q3", "A")]
     assert "'Q1.zip (A)': 'ValueError'" in error and "'Q2.zip (A)': 'OSError'" in error
+    # A run re-executed from this failure skips the first steps but still names their files.
+    with dg.DagsterInstance.ephemeral() as instance:
+        failed = dg.materialize([raw, lake_bronze, loaded], instance=instance, raise_on_error=False)
+        repeat = SimpleNamespace(run_id=str(uuid4()), parent_run_id=failed.run_id)
+        assert common._failed_files(SimpleNamespace(instance=instance, run=repeat)) == {
+            "Q1.zip (A)": "ValueError", "Q2.zip (A)": "OSError"}
     # The corrected Q1 arrives. The broken version is tried again but no longer fails the run.
     files.update({remote("B", "Q1"): good, remote("A", "Q2"): good})
     assert run() == ([("Q1", "B"), ("Q2", "A"), ("Q3", "A")], "")

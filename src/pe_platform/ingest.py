@@ -128,7 +128,9 @@ def decode(data: bytes) -> str:
 def parse_table(data: bytes, delimiter: str) -> tuple[pa.Table, list[list[str]]]:
     quoting = csv.QUOTE_NONE if delimiter == "\t" else csv.QUOTE_MINIMAL
     reader = csv.reader(io.StringIO(decode(data), newline=""), delimiter=delimiter, quoting=quoting)
-    header = next(reader)
+    header = next(reader, None)
+    if not header:
+        raise ValueError("Empty file: no header row")
     if len(set(header)) != len(header):
         raise ValueError(f"Duplicate column names: {header}")
     good, rejects = [], []
