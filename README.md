@@ -87,7 +87,7 @@ erDiagram
     dim_industry ||--o{ fct_filing : "classifies"
     dim_industry ||--o{ fct_offering : "classifies"
     fct_offering ||--|{ fct_filing : "is updated by"
-    fct_filing ||--o{ bridge_filing_exemption : "claims"
+    bridge_filing_exemption }o--|| fct_filing : "claimed by"
     dim_exemption ||--o{ bridge_filing_exemption : "explains"
 
     fct_filing {
