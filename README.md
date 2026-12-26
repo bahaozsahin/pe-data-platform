@@ -81,6 +81,7 @@ are the main columns:
 
 ```mermaid
 erDiagram
+    direction LR
     dim_issuer ||--o{ fct_filing : "files"
     dim_issuer ||--o{ fct_offering : "raises"
     dim_industry ||--o{ fct_filing : "classifies"
