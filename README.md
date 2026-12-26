@@ -228,6 +228,7 @@ Everything below was measured, and the [results page](docs/verification.md) says
 | Problem | What to do |
 |---|---|
 | A job stopped halfway | Run it again. Finished work is skipped. |
+| Form D reports `RevisionMismatch` | The archive's revision changed or could not be confirmed. Start a new `form_d_job` to check the current version. |
 | A run names failed files | Everything else was loaded. The next run tries those files again. |
 | A new run stays queued after a crash | Cancel the dead runs in Dagster under **Runs**, or wait. They end after three hours. |
 | `Set SEC_USER_AGENT in .env` | Do step 2 above, then run `docker compose --profile bi up -d`. |

@@ -29,6 +29,17 @@ the public URL and original marker separately so the source evidence survives no
 | ADV | Digits from `uploadedOn` plus size | `uploaded_on` | Only when the timestamp specifies an offset |
 | Form D | Normalized ETag, falling back to Last-Modified | `etag` or `last_modified` | Parsed Last-Modified with timezone, even if the ETag identifies the revision |
 
+For Form D the archive GET must return the same marker type and exact value as the
+discovery HEAD. Both use ETag first, including weak tags, then Last-Modified. Even
+`"a:b"` and `"a-b"` are different despite sharing a normalized version. With a matching
+ETag, the GET supplies the modification time, which can be unknown. A marker match
+identifies the upstream revision. SHA-256 records the actual bytes received.
+
+If the marker changes or disappears, `RevisionMismatch` stops the download before
+reading the body. Nothing is uploaded or inserted for that attempt. Run the full
+Form D job again to discover the current revision. Retrying the stale request alone
+cannot establish a new identity. ADV keeps its catalogue timestamp and size check.
+
 Discovery rejects distinct known markers that normalize to the same file and version.
 Raw writers lock the object key and recheck ingestion state before uploading. The
 archive checksum and raw key identify the bytes. `download_run_id` and `bronze_run_id`

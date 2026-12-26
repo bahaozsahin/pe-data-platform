@@ -21,6 +21,12 @@ Since then:
 - [x] All Python packages and base images have fixed versions
 - [x] The whole Form ADV history since 2025 loads as well, ready for v1.1
 
+### Download verification after v1.0
+
+- [x] Check Form D revisions again when downloading. The [revision tests](../tests/test_download_revision.py)
+  rejected eight mismatches and verified recovery for both marker types. The isolated
+  suite passed 200 tests in 43.73 s. A live 2026-Q3 ZIP matched its discovery marker.
+
 ## Next: v1.1, private funds and advisers
 
 Form ADV is where investment advisers describe themselves and the private funds they run. Some of
