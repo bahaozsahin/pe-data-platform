@@ -3,7 +3,7 @@
 | Version | Goal | Status |
 |---|---|---|
 | v1.0 | How do new private offerings, and the amounts they report sold, vary by industry and fund type? | **Done** |
-| v1.0.1 | Improve recovery and verify the documented setup from an empty installation | In progress |
+| v1.0.1 | Improve recovery and verify the documented setup from an empty installation | Verified |
 | v1.1 | Which private funds are behind those filings, and who advises them? | Next |
 
 ## Done in v1.0
@@ -12,7 +12,7 @@
 - [x] Load only what changed into Postgres, safely and repeatably
 - [x] Clean and test Form D with dbt, and build an issuer table and a filing table
 - [x] Show the results in a Superset dashboard
-- [x] Prove it all [from a fresh clone](verification.md)
+- [x] Prove it all [from a fresh clone](verification.md#from-a-fresh-clone)
 
 ## v1.0.1 reliability and release checks
 
@@ -23,9 +23,10 @@
   before accepting Form D downloads
 - [x] Review the quick start, analytical definitions and recovery instructions against a
   [preliminary Form D run](verification.md#preliminary-form-d-run)
-- [ ] Verify the merged instructions from a fresh clone with empty storage. Reconcile both
-  sources, run dbt, check the dashboard and repeat the load. Record the tested commit,
-  timings, resource use and recovery results.
+- [x] [Verify the merged quick start](verification.md#v101-release-check) from empty storage.
+  Reconcile 11,091,964 bronze rows across 30 periods and repeat both jobs.
+- [x] [Check the dashboard and recovery](verification.md#browser-and-recovery-checks).
+  Exercise the three filters in Chrome and recover two missing archives in a controlled run.
 
 ## Next: v1.1, private funds and advisers
 

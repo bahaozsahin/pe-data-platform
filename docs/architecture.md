@@ -62,6 +62,11 @@ Postgres bronze. Only Form D continues through `dagster-dbt` to Superset.
   spanning ingestion, all dbt models and the dashboard. Check both jobs for failures.
 - Superset can cache chart results for an hour. Refresh the dashboard after a successful build.
 
+The [release check](verification.md#v101-release-check) exercises these boundaries in
+sequence. It loads Form D first so the initial dashboard and a repeat can be checked
+without adviser data. It then loads Form ADV into the same warehouse and checks the
+Form D measures again. The comparison reads the archived TSVs independently of dbt.
+
 ## Layers and contracts
 
 | Layer | Where | Written by | Contract |
@@ -209,9 +214,15 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 - **Ingestion:** archive size checked against the catalogue, zip integrity tested, reject gate
   (fails above 1% malformed with more than 20 rows, or at 50%). An ADV value that contains the
   start of another filing's row also fails the file, because an unclosed quote swallowed that row.
-- **Load:** row counts in `bronze.*` per period must equal `ops.ingestion_file.bronze_rows`.
+- **Load.** PostgreSQL bronze rows per period must match `ops.ingestion_file.bronze_rows`.
+  For release verification, [recompute the checksums](operations.md#verify-loaded-data)
+  from PostgreSQL for every loaded period. A matching row count alone would miss a
+  changed value.
 - **dbt:** `unique` and `not_null` on every key, `relationships` on every foreign key,
   `accepted_values` on coded fields.
+- **Dashboard.** Check each metric against the original archive at the same grain.
+  Count distinct primary CIKs in the selected filings. Counting rows in `dim_issuer`
+  would also include issuers that never filed as primary.
 
 ## Data model
 
