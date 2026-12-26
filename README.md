@@ -71,8 +71,9 @@ Dagster runs these steps and shows how each table is built:
 ![Dagster lineage from the raw Form D files to the two final tables, with all checks passed](docs/images/dagster-lineage.png)
 
 A second source, [Form ADV](https://adviserinfo.sec.gov/adv), describes investment advisers and the
-funds they run. Its 10 million rows are loaded into bronze but not modeled yet. Linking those funds
-to their Form D filings is [the next step](docs/roadmap.md).
+funds they run. An [optional job](docs/operations.md#load-new-data) loads its 10 million rows into
+bronze, but they are not modeled yet. Linking those funds to their Form D filings is
+[the next step](docs/roadmap.md).
 
 | Tool | Why this one |
 |---|---|
