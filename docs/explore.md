@@ -8,7 +8,7 @@ docker compose exec postgres psql -U warehouse -d warehouse
 
 `marts.fct_filing` has one row per filing and `marts.fct_offering` one row per offering, with its newest
 amounts. `marts.dim_issuer`, `marts.dim_industry` and `marts.dim_exemption` describe them. The
-[architecture](architecture.md#form-d-marts) shows how they connect.
+[data model](../README.md#data-model) shows how they connect.
 
 ## Which sectors file the most new offerings?
 

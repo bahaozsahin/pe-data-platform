@@ -127,16 +127,7 @@ several models appear as observations or only in the run log. They still fail th
 | `dim_exemption` | One exemption on the form, with its meaning | `exemption_code` |
 | `bridge_filing_exemption` | One exemption claimed by a filing | `accession_number`, `exemption_code` |
 
-```mermaid
-erDiagram
-    dim_issuer ||--o{ fct_filing : "files as primary issuer"
-    dim_issuer ||--o{ fct_offering : "raises"
-    dim_industry ||--o{ fct_filing : "classifies"
-    dim_industry ||--o{ fct_offering : "classifies"
-    fct_offering ||--|{ fct_filing : "is updated by"
-    fct_filing ||--o{ bridge_filing_exemption : "claims"
-    dim_exemption ||--o{ bridge_filing_exemption : "explains"
-```
+The [README](../README.md#data-model) shows how they connect.
 
 - **Filing or offering.** Count activity over time in `fct_filing`. Add up money in `fct_offering`,
   where each offering counts once. On the same day, a filing that another one amends is the older
