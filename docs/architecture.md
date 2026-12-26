@@ -172,6 +172,12 @@ arrives. A warning never fails the run. Earlier results stay in the check's hist
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
 
+**Form D discovery.** A missing or unreadable catalogue stops the run. Each archive
+HEAD has its own retry budget. Transport errors, HTTP 429 and server errors get up
+to four attempts. A permanent failure or unusable marker is recorded against that
+file and quarter. In a three-file test, four failed attempts on the middle archive
+still required only one catalogue GET and one HEAD for each healthy neighbour.
+
 **Failures.** One bad file must not hold back the others. The download and bronze steps log it,
 continue, and list it as `failed` in their metadata. The last step of the job loads what it can,
 then fails the run and names every failed file. Each run tries the file again. A broken version

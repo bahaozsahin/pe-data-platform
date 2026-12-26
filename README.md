@@ -120,7 +120,8 @@ Four ideas hold it together:
   picks up where it stopped.
 - **Nothing is lost silently.** Broken rows are set aside and counted. Too many of them fail the run.
 - **Keep the original.** Every number can be traced back to the exact SEC file it came from.
-- **One bad file does not stop the rest.** The others still load, and the run names the one that failed.
+- **One bad file does not stop the rest.** Once the SEC catalogue is available, even a failed
+  Form D archive lookup lets the other files load. The run reports the failures at the end.
 
 ## The tools, and why
 

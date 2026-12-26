@@ -130,15 +130,44 @@ def form_d_file(name: str, period: str, url: str, headers: httpx.Headers) -> Rem
     )
 
 
+@dataclass(frozen=True)
+class DiscoveryFailure:
+    file_name: str
+    period: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class DiscoveryResult:
+    files: tuple[RemoteFile, ...]
+    failures: tuple[DiscoveryFailure, ...]
+
+
 @retry_request
-def discover_form_d(start_year: int) -> list[RemoteFile]:
-    found = []
+def _form_d_page(client: httpx.Client) -> str:
+    page = client.get(FORM_D_PAGE)
+    page.raise_for_status()
+    return page.text
+
+
+@retry_request
+def _form_d_head(client: httpx.Client, url: str) -> httpx.Headers:
+    time.sleep(SEC_DELAY_SECONDS)
+    head = client.head(url)
+    head.raise_for_status()
+    return head.headers
+
+
+def discover_form_d(start_year: int) -> DiscoveryResult:
+    found, failures = [], []
     with httpx.Client(headers=sec_headers(), timeout=60, follow_redirects=True) as client:
-        page = client.get(FORM_D_PAGE)
-        page.raise_for_status()
-        for name, period, url in parse_form_d_links(page.text, start_year):
-            time.sleep(SEC_DELAY_SECONDS)
-            head = client.head(url)
-            head.raise_for_status()
-            found.append(form_d_file(name, period, url, head.headers))
-    return found
+        for name, period, url in parse_form_d_links(_form_d_page(client), start_year):
+            try:
+                headers = _form_d_head(client, url)
+                found.append(form_d_file(name, period, url, headers))
+            except httpx.HTTPStatusError as exc:
+                failures.append(DiscoveryFailure(name, period, f"HTTP {exc.response.status_code}"))
+            except (httpx.RequestError, ValueError) as exc:
+                reason = "Invalid revision marker" if isinstance(exc, ValueError) else type(exc).__name__
+                failures.append(DiscoveryFailure(name, period, reason))
+    return DiscoveryResult(tuple(found), tuple(failures))

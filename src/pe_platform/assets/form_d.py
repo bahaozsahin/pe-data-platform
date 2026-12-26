@@ -11,8 +11,8 @@ from pe_platform.assets import common
 def raw_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     """Every published revision of the quarterly Form D archives."""
     headers = sources.sec_headers()
-    files = sources.discover_form_d(int(os.environ["FORM_D_START_YEAR"]))
-    return common.download_new(context, "form_d", files, headers)
+    result = sources.discover_form_d(int(os.environ["FORM_D_START_YEAR"]))
+    return common.download_new(context, "form_d", result.files, headers, result.failures)
 
 
 @dg.asset(group_name="form_d", deps=[raw_form_d], kinds={"parquet"})
