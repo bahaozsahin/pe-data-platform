@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from pe_platform import manifest, storage
@@ -23,7 +24,10 @@ def _rows(entry: dict, keys: tuple) -> dict[tuple, dict]:
     with TemporaryDirectory(prefix="compare-") as directory:
         path = Path(directory) / "data.parquet"
         storage.s3_client().download_file(storage.bucket(), entry["parquet_key"], str(path))
-        table = pq.ParquetFile(path).read()
+        try:
+            table = pq.read_table(path, partitioning=None)
+        except pa.ArrowException as exc:
+            raise PlanningError(f"Unreadable file {entry['parquet_key']}") from exc
     if manifest.content_sha256(table) != entry["content_sha256"]:
         raise PlanningError(f"Checksum mismatch in {entry['parquet_key']}")
     rows = {tuple(row[k] for k in keys): row

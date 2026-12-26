@@ -1,6 +1,10 @@
+from pathlib import Path
+from unittest.mock import Mock
+
 import pyarrow as pa
 import pytest
 
+from pe_platform import storage
 from pe_platform.warehouse import compare
 from pe_platform.warehouse.planner import PlanningError
 
@@ -50,4 +54,13 @@ def test_rejects_a_key_that_is_not_unique(publish):
     publish("A", offerings(("a", "1")))
     source = publish("B", offerings(("a", "1"), ("a", "2")))
     with pytest.raises(PlanningError, match="not unique"):
+        compare.compare_period(source, "01")
+
+
+def test_names_a_damaged_file(publish, monkeypatch):
+    publish("A", offerings(("a", "1")))
+    source = publish("B", offerings(("a", "2")))
+    client = Mock(download_file=lambda bucket, key, path: Path(path).write_bytes(b"broken"))
+    monkeypatch.setattr(storage, "s3_client", lambda: client)
+    with pytest.raises(PlanningError, match="Unreadable file bronze/.*version=A"):
         compare.compare_period(source, "01")
