@@ -69,17 +69,18 @@ created by the original initialization script and preserves ingestion history.
 
 For an existing installation, let active jobs finish and run these commands from the
 repository root. Stopping Dagster first prevents running services from using a schema
-while it changes.
+while it changes. `--build` is needed because an older image lacks newer packages.
 
 ```sh
 docker compose stop dagster-daemon dagster-webserver
-docker compose up -d
+docker compose up -d --build
 docker compose run --rm migrate status
 ```
 
 If a migration fails, inspect `docker compose logs migrate`. Fix the cause and rerun
 `docker compose up -d`. Each migration uses its own transaction. Earlier successful
 migrations remain applied. Keep the volumes intact.
+Then [backfill](#backfill-historical-manifests) if the database had no `ops.schema_migrations` table before.
 
 To change the warehouse schema, generate a file and edit its SQL in
 [`db/migrations/`](../db/migrations/). Use the `warehouse` role's permissions and qualify
