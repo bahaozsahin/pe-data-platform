@@ -1,7 +1,7 @@
 # Operations
 
 Commands for running, checking and repairing the pipeline. Start with the
-[quick start](../README.md#quick-start). The reasons behind each step are in
+[quick start](../README.md#try-it). The reasons behind each step are in
 [architecture.md](architecture.md).
 
 | Task | Section |
@@ -16,7 +16,7 @@ Commands for running, checking and repairing the pipeline. Start with the
 ## Load new data
 
 `form_adv_job` and `form_d_job` end by loading periods whose newest revision was never loaded
-into Postgres. [Restored older revisions](architecture.md#warehouse-assets) stay until a newer
+into Postgres. [Restored older revisions](loading.md#warehouse-assets) stay until a newer
 one is published.
 
 SeaweedFS also serves its S3 API on http://localhost:8333, with `S3_ACCESS_KEY` and
@@ -33,7 +33,7 @@ and never blocks a build.
 
 ## Change the dashboard
 
-The [dashboard import](../README.md#quick-start) replaces edits made in Superset. To keep an edit, export the dashboard from
+The [dashboard import](../README.md#try-it) replaces edits made in Superset. To keep an edit, export the dashboard from
 Superset and replace the files in [`docker/superset/dashboards/`](../docker/superset/dashboards).
 See the [dashboard rules](architecture.md#fundraising-dashboard).
 
@@ -86,8 +86,8 @@ back to `main` and run `docker compose up -d --build`.
 ## Audit bronze schema changes
 
 Use `ops.schema_migrations` for reviewed dbmate migrations. The separate
-[bronze schema audit](architecture.md#bronze-schema-audit) records source-driven
-additions. The [schema manager](architecture.md#schema-locking-and-recovery)
+[bronze schema audit](loading.md#bronze-schema-audit) records source-driven
+additions. The [schema manager](loading.md#schema-locking-and-recovery)
 checks this ledger after interrupted commits. Previews take no schema advisory lock
 and write no events.
 
@@ -105,7 +105,7 @@ ORDER BY c.applied_at DESC, c.change_id DESC;
 
 ## Preview a bronze load
 
-Run the [read-only planner](architecture.md#bronze-load-planning) for one
+Run the [read-only planner](loading.md#bronze-load-planning) for one
 published period. Use the filename and version from `ops.revision_history` to
 preview a historical replay.
 
@@ -118,7 +118,7 @@ docker compose exec -T dagster-webserver python -m pe_platform.warehouse form_ad
 
 The JSON report lists the revisions, table decisions, reasons and estimated row writes.
 Read `schema.status` even when the data outcome is `noop`. The preview checks
-[schema history and the live catalog](architecture.md#bronze-schema-planning)
+[schema history and the live catalog](loading.md#bronze-schema-planning)
 in the same read-only snapshot. It never downloads files, executes DDL or loads rows.
 
 | `schema.status` | Exit | Meaning |
@@ -190,7 +190,7 @@ ORDER BY revision_number, table_name;
 ```
 
 A zero row delta can hide corrected values. Check the change flags and
-[comparison status](architecture.md#comparing-revisions). A single published
+[comparison status](loading.md#comparing-revisions). A single published
 delivery shows an initial baseline. A gap is reported as `unavailable`.
 
 To compare the latest lake delivery directly with the archive currently loaded
@@ -210,9 +210,9 @@ WHERE d.change_type <> 'unchanged';
 
 ## Audit warehouse loads
 
-The [table audit](architecture.md#table-load-audit-and-physical-provenance)
+The [table audit](loading.md#table-load-audit-and-physical-provenance)
 distinguishes the archive that confirmed each table from the one that supplied its
-rows. [Physical row reconciliation](architecture.md#physical-row-reconciliation)
+rows. [Physical row reconciliation](loading.md#physical-row-reconciliation)
 checks counts and lineage against the original supplier. These queries return no rows
 until the Postgres loader records a successful load.
 
@@ -246,14 +246,14 @@ WHERE f.source = 'form_adv' AND f.period = '2026-01' AND l.dagster_run_id = '<ru
 
 - **One row, `is_current` true:** the load was saved. Do not repeat it.
 - **One row, `is_current` false:** it was saved and a later load followed.
-  Repeating a replay would [undo that load](architecture.md#repeated-requests-after-a-worker-crash).
+  Repeating a replay would [undo that load](loading.md#repeated-requests-after-a-worker-crash).
 - **No row:** nothing was saved, provided the failed worker has stopped and its
   database session has closed. Repeat the request.
 
 ## Verify loaded data
 
 Recompute one period's checksums from Postgres. This
-[deep verification](architecture.md#deep-verification) finds changed values
+[deep verification](loading.md#deep-verification) finds changed values
 that row counts miss. It is read-only and reads every row of the period.
 
 ```sh
@@ -266,7 +266,7 @@ means the period was never loaded or its audit is incomplete. An exit without a 
 such as a lost connection, says nothing about the data.
 
 An ordinary reload does not fix a mismatch. To rewrite every table of the loaded
-revision from its published files, run a [forced repair](architecture.md#forced-repair)
+revision from its published files, run a [forced repair](loading.md#forced-repair)
 with `warehouse_bronze_load_job`. Preview it first with `dry_run: true`, then verify again.
 
 ```yaml
@@ -293,4 +293,4 @@ docker compose exec -T dagster-webserver python -m pe_platform.warehouse.compare
 The JSON report has both versions, when each was downloaded, inserted and deleted keys,
 and old and new values. It compares the newest version with the one before it. Add
 `--version` to explain an older one. Exit code 2 means there is nothing to compare or an
-archived file is damaged. See [what it covers](architecture.md#comparing-rows).
+archived file is damaged. See [what it covers](loading.md#comparing-rows).

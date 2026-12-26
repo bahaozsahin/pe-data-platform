@@ -1,54 +1,61 @@
 # Contributing
 
-Rules for anyone changing this repo, human or agent. Design rules live in
-[docs/architecture.md](docs/architecture.md); this file covers branches, conflicts and pull requests.
+Thanks for your interest! Questions, bug reports and fixes are all welcome.
 
-## Branches
+- **Found a bug or have a question?** [Open an issue](https://github.com/bahaozsahin/pe-data-platform/issues).
+  Include the error message and the command you ran, but never your `.env` file.
+- **Want to change something bigger?** Open an issue first, so we can agree on the direction. The
+  [roadmap](docs/roadmap.md) shows what is planned and the [architecture](docs/architecture.md)
+  explains how things fit together.
 
-- `main` always works. Nobody pushes to it directly; every change arrives through a pull request.
-- One task, one branch, one pull request. Branches live a day or two, then are deleted on merge.
-- Name: `<type>/<short-slug>`, where type is `feat`, `fix`, `docs` or `chore`.
-  Example: `feat/pg-bronze-loader`.
-- Parallel agents each work in their own git worktree on their own branch, never in a shared checkout:
-  `git worktree add ../pe-data-platform-<slug> -b <type>/<slug>`.
+## Make a change
 
-## Avoiding merge conflicts
+1. Start the project with the [quick start](README.md#try-it).
+2. Create a branch from `main`, named `<type>/<short-name>`. Types are `feat`, `fix`, `docs` and
+   `chore`, for example `fix/empty-file-error`.
+3. Edit. `src/` and `tests/` are used directly by the running containers. After changing `dbt/` or a
+   Dockerfile, run `docker compose up -d --build`.
+4. Run the checks below and open a pull request.
 
-- **Keep branches small.** Aim for under ~400 changed lines; split larger work into several PRs.
-- **Rebase often.** `git fetch && git rebase origin/main` before opening a PR and before merging.
-- **One open branch per area.** Areas follow the architecture layers:
-
-  | Area | Paths |
-  |---|---|
-  | Ingestion | `src/pe_platform/`, `tests/` |
-  | Transformations | `dbt/` |
-  | Infrastructure | `docker/`, `docker-compose.yml`, `scripts/` |
-  | Docs | `docs/`, `README.md`, `CONTRIBUTING.md` |
-
-- **Shared files are changed by one open branch at a time:** `docker-compose.yml`,
-  `pyproject.toml`, `constraints.txt`, `docker/postgres/init.sh`, `docs/architecture.md`.
-  Check open PRs before editing one; if another branch has it, wait for that merge and rebase.
-- **Dagster code is split per source or layer** in `src/pe_platform/assets/`. A new source or layer
-  is a new module there plus one line in `definitions.py`, which only collects, so parallel
-  branches rarely touch the same file.
-- If other files keep conflicting, split them the same way.
-
-## Python packages
-
-[`constraints.txt`](constraints.txt) pins every installed package, including indirect ones. The
-image and CI install from it, and CI fails if the two differ. After changing a package in
-`pyproject.toml`, or to take updates, write the list again and run the tests:
+## Run the checks
 
 ```sh
-docker run --rm -v ./:/app -w /app python:3.12.16-slim-trixie sh -c 'pip install -q -e ".[dev]" && pip freeze --exclude-editable > constraints.txt'
+docker compose exec dagster-webserver ruff check src tests
+docker compose exec dagster-webserver pytest -q tests
 ```
+
+This skips the tests that write to a database. To run those too, create a separate test database once:
+
+```sh
+docker compose exec postgres createdb -U postgres -O warehouse publication_test
+docker compose run --rm -e "DATABASE_URL=postgres://warehouse@postgres/publication_test?sslmode=disable&search_path=ops" migrate
+```
+
+Then run:
+
+```sh
+docker compose exec -e PUBLICATION_TEST_HOST=postgres dagster-webserver pytest -q tests
+```
+
+[CI](.github/workflows/ci.yml) runs all of this on every pull request, checks the migrations and
+builds both images.
 
 ## Pull requests
 
-- The author (usually an agent) opens the PR, reviews its own diff, fixes what it finds, and
-  fills in the template. **Agents never merge.** The owner reviews and merges.
-- CI must pass: `ruff check`, `pytest`, the migration checks and the image builds.
-- **Squash merge** only, so each PR is one commit on `main`. The PR title becomes the commit
-  message: `<type>: <what changed>`.
-- Prove it works: paste test output, and a Dagster run result when pipeline behaviour changes.
-- A change to a decision, layer contract or naming rule updates `docs/architecture.md` in the same PR.
+- One topic per pull request, ideally under 400 changed lines.
+- Say what you changed, why, and how you know it works.
+- If a decision or a table changes, update the [docs](docs/) in the same pull request.
+- Pull requests are squashed into one commit on `main`, and the title becomes its message:
+  `<type>: <what changed>`.
+
+## Good to know
+
+- **A new source** is a new file in `src/pe_platform/assets/`, plus its name in `definitions.py`.
+- **Merged migrations never change.** Correct them with a [new migration](docs/operations.md#warehouse-migrations).
+- **Python packages are pinned.** [`constraints.txt`](constraints.txt) lists the exact version of every
+  installed package, and CI fails if it differs from what is installed. After changing a package in
+  `pyproject.toml`, or to take updates, write the list again and run the tests:
+
+  ```sh
+  docker run --rm -v ./:/app -w /app python:3.12.16-slim-trixie sh -c 'pip install -q -e ".[dev]" && pip freeze --exclude-editable > constraints.txt'
+  ```

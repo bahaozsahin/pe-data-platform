@@ -1,43 +1,45 @@
 # Private markets data platform
 
-**How do new private offerings, and the amounts they report sold, vary by industry and fund type?**
+[![CI](https://github.com/bahaozsahin/pe-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/bahaozsahin/pe-data-platform/actions/workflows/ci.yml)
 
-US companies and private funds that raise money without a public offering usually file
-[Form D](https://www.sec.gov/dera/data/form-d) with the SEC. This
-project downloads every filing since 2025, cleans and tests the data, and answers the question
-in a dashboard. It is a batch pipeline of open-source tools that runs in Docker on one machine.
+**Which US companies and funds raise money privately, and how much do they say they have sold?**
+
+A startup or a private fund that raises money without going public usually tells the SEC, the US
+markets regulator, by filing a [Form D](https://www.sec.gov/dera/data/form-d). Those filings are
+public, but they arrive as zip files full of raw text. This project turns them into a dashboard you
+can explore on your own computer.
+
+It is a complete data pipeline in miniature: download, archive, load, clean, test and chart. It uses
+only free, open-source tools, and everything runs in Docker. No cloud account needed.
 
 ![Form D fundraising dashboard](docs/images/fundraising-dashboard.jpg)
 
-| Fund type | New notices | Median amount sold | Nothing sold yet |
+**Jump to:** [What the data shows](#what-the-data-shows) · [Try it](#try-it) ·
+[How it works](#how-it-works) · [The tools, and why](#the-tools-and-why) · [Explore the data](#explore-the-data) ·
+[Can I trust it?](#can-i-trust-it) · [Help](#when-something-goes-wrong)
+
+## What the data shows
+
+New offerings filed from 2025-Q1 to 2026-Q3:
+
+| Who is raising | New offerings | Median amount sold | Nothing sold yet |
 |---|---|---|---|
-| Not a pooled fund | 30,350 | $1.50M | 19% |
-| Venture capital fund | 14,695 | $441k | 17% |
-| Private equity fund | 9,919 | $5.51M | 51% |
-| Other investment fund | 7,470 | $5.00M | 34% |
-| Hedge fund | 3,116 | $20.0M | 39% |
+| Companies and others (not a pooled fund) | 30,350 | $1.50M | 19% |
+| Venture capital funds | 14,695 | $441k | 17% |
+| Private equity funds | 9,919 | $5.51M | 51% |
+| Other investment funds | 7,470 | $5.00M | 34% |
+| Hedge funds | 3,116 | $20.0M | 39% |
 
-Filings from 2025-Q1 to 2026-Q3. The median covers new notices that report a sale. Read the
-[limitations](#limitations) before using these figures.
+Half of all private equity funds file before they have sold anything. The median covers only
+offerings that report a sale. Amounts are what filers report, so please read the
+[limits](#limits) before quoting them.
 
-## Measured results
+## Try it
 
-From a [fresh clone and empty storage](docs/roadmap.md#pipeline-verification):
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose, Git, Python 3 and
+about 3 GB of free memory.
 
-| Check | Result |
-|---|---|
-| First run | 7 SEC archives and 824,393 rows downloaded and loaded in 71 s, then modeled in 23 s |
-| Run again | Nothing downloaded or loaded, every table identical |
-| Dashboard | 614 of 614 results match separate calculations on the raw text |
-| Broken test file | Caught by a data test, dashboard unchanged |
-| Peak memory | 2.7 GB for all containers |
-
-The same loader also holds [5.1 million Form ADV rows](docs/roadmap.md#full-adv-deployment) in 101
-tables. They are not modeled yet.
-
-## Quick start
-
-You need Docker with Compose, Git and Python 3.
+**1. Get the code and create your settings.** The script writes a `.env` file with random passwords.
 
 ```sh
 git clone https://github.com/bahaozsahin/pe-data-platform.git
@@ -45,14 +47,16 @@ cd pe-data-platform
 python scripts/init_env.py
 ```
 
-This creates `.env` with random passwords. The SEC asks automated clients for a contact, so set
-`SEC_USER_AGENT=<app name> <your email>` in that file. Then start everything:
+**2. Introduce yourself to the SEC.** It asks automated visitors for a contact. Open `.env` and set
+`SEC_USER_AGENT=<app name> <your email>`. It is sent only to sec.gov.
+
+**3. Start everything.** The first build takes a few minutes.
 
 ```sh
 docker compose --profile bi up -d --build
 ```
 
-Download and load the filings, build the tables, and load the dashboard:
+**4. Download the filings, build the tables and load the dashboard.** This takes about two minutes.
 
 ```sh
 docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_d_job
@@ -60,85 +64,112 @@ docker compose exec dagster-webserver dagster job execute -m pe_platform.definit
 docker compose exec superset superset import-directory -o /app/dashboards
 ```
 
-Open the [dashboard](http://localhost:8088/superset/dashboard/form-d-fundraising/) and sign in as
-`admin` with `SUPERSET_ADMIN_PASSWORD` from `.env`.
+**5. Look around.** Open the
+[dashboard](http://localhost:8088/superset/dashboard/form-d-fundraising/) and sign in as `admin` with
+the `SUPERSET_ADMIN_PASSWORD` from `.env`.
 
-| Service | URL | Login |
+| Open | To see | Sign in |
 |---|---|---|
-| Superset | http://localhost:8088 | `admin` / `SUPERSET_ADMIN_PASSWORD` |
-| Dagster | http://localhost:3000 | none |
-| SeaweedFS file browser | http://localhost:8888/buckets/lake/ | none |
-| Postgres | localhost:5432 | see [`init.sh`](docker/postgres/init.sh) |
+| [Superset](http://localhost:8088) | The dashboard | `admin` / `SUPERSET_ADMIN_PASSWORD` |
+| [Dagster](http://localhost:3000) | Every step, its runs and its logs | none |
+| [File browser](http://localhost:8888/buckets/lake/) | The archived SEC files | none |
+| Postgres on `localhost:5432` | The tables | `warehouse` / `WAREHOUSE_PASSWORD` |
 
-You can also launch the jobs in Dagster. Daily schedules exist but are off by default.
-`docker compose stop` keeps all data. `docker compose down -v` **deletes** the lake and the
-warehouse.
+These are reachable only from your own computer.
+
+- **Stay up to date:** turn on the daily schedules in Dagster under **Automation**. They are off by default.
+- **Add investment advisers:** run `form_adv_job` the same way as `form_d_job`. It adds about 10
+  million rows of [Form ADV](https://adviserinfo.sec.gov/adv), which the dashboard does not use yet.
+- **Stop:** `docker compose --profile bi stop` keeps all data. `docker compose --profile bi down -v`
+  **deletes** it.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    adv["Form ADV<br>monthly"] --> raw
-    fd["Form D<br>quarterly"] --> raw
-    subgraph lake["SeaweedFS (S3 API)"]
-        raw["raw<br>immutable zips"] --> bronze["bronze<br>Parquet"]
-    end
-    subgraph pg["Postgres"]
-        ops["ops · manifests and audit"] -->|prepare schema| pgb["bronze tables"]
-        pgb --> stg["staging (dbt)"] --> marts["marts (dbt)"]
-    end
-    bronze -->|manifest| ops
-    bronze -->|Dagster load| pgb
-    marts --> bi["Superset"]
-```
-
-- **Every revision is kept.** The SEC republishes old files. Each version is archived, and only
-  tables that changed are reloaded.
-- **Safe to rerun.** State is written after the data, so an interrupted run can be started again.
-- **Typed late.** Bronze is the SEC's text unchanged. dbt converts it, and a value that cannot be
-  converted fails the run.
-- **No silent loss.** Malformed rows are set aside and counted. Too many fail the run.
-
-The dbt models behind the dashboard:
+Every filing makes the same trip, from left to right:
 
 ```mermaid
 flowchart LR
-    b1["bronze.form_d__formdsubmission"] --> s1["stg_form_d__submissions"]
-    b2["bronze.form_d__issuers"] --> s2["stg_form_d__issuers"]
-    b3["bronze.form_d__offering"] --> s3["stg_form_d__offerings"]
-    s1 & s2 --> dim["dim_issuer<br>one row per company"]
-    s1 & s2 & s3 --> fct["fct_offering<br>one row per filing"]
-    fct --> dash["Fundraising dashboard"]
+    sec["SEC website<br>zip files"] -->|"Python<br>downloads"| raw
+    subgraph lake["Archive · SeaweedFS"]
+        raw["Original zips"] -->|"PyArrow<br>converts"| parquet["Parquet files"]
+    end
+    subgraph pg["Database · Postgres"]
+        bronze["bronze<br>the SEC's text, unchanged"] -->|"dbt<br>cleans and tests"| staging["staging<br>dates, numbers, clean IDs"]
+        staging -->|"dbt<br>models"| marts["marts<br>companies and filings"]
+    end
+    parquet -->|"Python loads<br>what changed"| bronze
+    marts --> dash["Dashboard · Superset"]
 ```
 
-## What the numbers mean
+1. **Download.** A Python job asks the SEC which files exist and fetches only the ones it has not
+   seen. The SEC sometimes republishes an old file, so every version is kept.
+2. **Archive.** The original zips go into SeaweedFS and are never changed. A Parquet copy is stored
+   next to them, because it is much faster to read and compare.
+3. **Load.** Checksums show which tables changed, and only those are replaced in Postgres. Each
+   month or quarter is one transaction, so readers never see half a load.
+4. **Clean and test.** dbt turns text into dates and numbers, then builds two tables: one row per
+   company and one row per filing. A failed test stops everything that depends on it.
+5. **Show.** Superset reads only those finished tables, with a database user that can see nothing else.
 
-| Measure | Definition |
-|---|---|
-| New notices | First filings of an offering |
-| Amendments | Filings that update an earlier notice |
-| Issuers | Different primary issuers in the selected filings |
-| Median amount sold | New notices that report more than zero. The total since the offering began. |
-| Nothing sold yet | Share of new notices that report zero |
+**Dagster** runs these steps in order, remembers every run and shows what failed. **Docker
+Compose** starts all the parts together, so the whole system is a handful of commands.
 
-An amendment repeats its offering's total, so amounts use new notices only. Adding amendments
-would turn $1.26 trillion into $21.94 trillion.
+Four ideas hold it together:
 
-To query the tables, open `docker compose exec postgres psql -U warehouse -d warehouse`:
+- **Safe to repeat.** Any job can be run again. Finished work is skipped, and an interrupted run
+  picks up where it stopped.
+- **Nothing is lost silently.** Broken rows are set aside and counted. Too many of them fail the run.
+- **Keep the original.** Every number can be traced back to the exact SEC file it came from.
+- **One bad file does not stop the rest.** The others still load, and the run names the one that failed.
+
+## The tools, and why
+
+| Tool | What it does here | Why this one |
+|---|---|---|
+| [Dagster](https://dagster.io) | Runs the jobs, schedules and checks | It thinks in tables, not just tasks, so you can see what each table is built from. dbt's models and tests show up in the same picture. |
+| [SeaweedFS](https://github.com/seaweedfs/seaweedfs) | Stores the original files | It speaks the same language as Amazon S3 but runs in one small container. The better-known MinIO has put its free edition in maintenance mode. |
+| [Parquet](https://parquet.apache.org) and [PyArrow](https://arrow.apache.org/docs/python/) | A compact copy of each table | Small, quick to read, and the checksums are calculated from it. |
+| [Postgres](https://www.postgresql.org) | Holds all tables and the load history | Millions of rows fit easily in one database. That means one place to query, test and secure. |
+| [dbt](https://www.getdbt.com) | Cleans the data and builds the final tables | Each table is a readable SQL file with its tests and documentation beside it. |
+| [Superset](https://superset.apache.org) | The dashboard | Open source, and the whole dashboard is saved as files in this repo, so anyone can rebuild it. |
+| [dbmate](https://github.com/amacneil/dbmate) | Changes the database structure | Plain SQL files, applied in order when the system starts. |
+| [Docker Compose](https://docs.docker.com/compose/) | Runs it all | The same versions on every computer, started with one command. |
+| [GitHub Actions](.github/workflows/ci.yml) | Tests every change | Runs the tests against a real Postgres, tries out the migrations and builds both images. |
+
+More of the reasoning, including when each choice should be reconsidered, is in the
+[decisions table](docs/architecture.md#decisions).
+
+### Where things live
+
+```text
+src/pe_platform/     Python: download, archive and load
+  assets/            the Dagster steps, one file per source
+  warehouse/         planning, loading and checking Postgres
+dbt/                 SQL models and data tests
+db/migrations/       database structure
+docker/              images, Dagster settings and the saved dashboard
+tests/               Python and SQL tests
+docs/                the details
+```
+
+## Explore the data
+
+Open a database prompt with `docker compose exec postgres psql -U warehouse -d warehouse`. The two
+tables to know are `marts.fct_offering`, with one row per filing, and `marts.dim_issuer`, with one
+row per company. Which industries file the most new offerings?
 
 ```sql
-SELECT industry_group, count(*) AS new_notices,
+SELECT industry_group, count(*) AS new_offerings,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY total_amount_sold) AS median_sold
 FROM marts.fct_offering
 WHERE NOT is_amendment AND total_amount_sold > 0
 GROUP BY industry_group
-ORDER BY new_notices DESC;
+ORDER BY new_offerings DESC;
 ```
 
-### Trace a figure to its filing
+### Follow one number back to the SEC
 
-The dashboard shows one new notice in coal mining, with $507M sold. This finds the filing and the
-SEC archive it came from:
+The dashboard shows a single new offering in coal mining, with $507M sold. Where does that come from?
 
 ```sql
 SELECT f.accession_number, d.entity_name, f.total_amount_sold,
@@ -151,52 +182,70 @@ JOIN ops.ingestion_file i ON (i.source, i.file_name, i.version)
 WHERE f.industry_group = 'Coal Mining' AND NOT f.is_amendment;
 ```
 
-It returns `0002125750-26-000001`, Clinch Resources Ltd. The
-[filing on sec.gov](https://www.sec.gov/Archives/edgar/data/2125750/000212575026000001/xslFormDX01/primary_doc.xml)
-reports the same $507,055,000.
+It is Clinch Resources Ltd., filing `0002125750-26-000001`. The
+[original on sec.gov](https://www.sec.gov/Archives/edgar/data/2125750/000212575026000001/xslFormDX01/primary_doc.xml)
+says the same $507,055,000.
 
-## Data quality
+### What the dashboard counts
 
-- **Download:** file size and zip integrity are checked, and every file gets a checksum.
-- **Load:** row counts are checked before each commit. [Deep verification](docs/operations.md#verify-loaded-data)
-  recomputes checksums from Postgres.
-- **dbt:** keys, relationships, filing types and exactly one primary issuer per filing. Counts and
-  amounts must match between layers. A failed test stops the tables that depend on it.
-- **Warnings:** unusual values and missing-value counts are recorded and never block a run.
+| On the dashboard | Meaning |
+|---|---|
+| New notices | The first filing of an offering |
+| Amendments | Later filings that update it |
+| Issuers | Different companies or funds, counted once each |
+| Median amount sold | The middle value of new notices that report more than zero |
+| Nothing sold yet | Share of new notices that report zero |
 
-`docker compose exec dagster-webserver pytest tests` skips the tests that need a disposable
-database. [CI](.github/workflows/ci.yml) runs them all.
+Amendments repeat the total of their offering, so amounts use new notices only. Adding amendments
+would turn $1.26 trillion into $21.94 trillion.
 
-## Limitations
+## Can I trust it?
 
-- **Amounts are what filers report.** The SEC does not check them, and they are not always cash.
-  The coal mining filing above values shares issued in a merger.
-- **Not money raised per quarter.** The amount runs from the start of an offering, which can be
-  years before the filing.
-- **Only Form D filings since 2025.** Many amendments update notices from before then. Offerings
-  that file no Form D are missing.
-- **One name per company.** It comes from the newest filing. Older names stay in staging.
-- **Not proven yet:** the daily schedules, and a correction published by the SEC itself. Corrections
-  were tested with edited copies of a real file.
+Everything below was measured, and the [results page](docs/verification.md) says how.
 
-## When something fails
+| Check | Result |
+|---|---|
+| Fresh start | 824,393 Form D rows downloaded and loaded in 71 seconds, then modeled in 23 |
+| Run it again | Nothing downloaded or loaded, every table identical |
+| Dashboard | All 614 results match a separate calculation from the raw text |
+| Broken test file | Caught by a data test, and the dashboard kept its last good data |
+| Everything loaded | 10.8 million Form D and Form ADV rows, every table matching its checksum |
+
+### Limits
+
+- **Amounts are what filers report.** The SEC does not check them, and they are not always cash. The
+  coal mining example is the value of shares issued in a merger.
+- **They are not money raised per quarter.** An amount counts from the start of the offering, which
+  can be years before the filing.
+- **Not every private deal is here.** Some offerings never file a Form D, and this project starts in 2025.
+- **One name per company:** the one in its newest filing.
+- **A correction published by the SEC** has not come up yet. That path was tested with edited copies
+  of a real file.
+
+## When something goes wrong
 
 | Problem | What to do |
 |---|---|
-| A job stopped or lost its connection | Run it again. Finished work is skipped. |
-| A new run stays queued after a crash | Cancel the dead runs in Dagster under **Runs**, or wait: they end after three hours. |
-| A run names failed files | Everything else was loaded. See the log of the earlier step. The next run tries them again. |
-| `Set SEC_USER_AGENT in .env` | Set it, then run `docker compose --profile bi up -d`. |
-| `dbt_job` fails a test | Marts that depend on the failed table keep their previous data. Fix the cause and rerun. |
-| The dashboard shows old numbers | Charts are cached for an hour. Use **Refresh dashboard**. |
-| The SEC republished a quarter | `form_d_job` loads it. [List the filings that changed](docs/operations.md#compare-two-versions-of-a-quarter). |
-| Loaded data looks wrong | [Verify it, then repair it](docs/operations.md#verify-loaded-data). |
-| A migration fails | [Read its log and rerun](docs/operations.md#warehouse-migrations). |
+| A job stopped halfway | Run it again. Finished work is skipped. |
+| A run names failed files | Everything else was loaded. The next run tries those files again. |
+| A new run stays queued after a crash | Cancel the dead runs in Dagster under **Runs**, or wait. They end after three hours. |
+| `Set SEC_USER_AGENT in .env` | Do step 2 above, then run `docker compose --profile bi up -d`. |
+| `dbt_job` fails a test | Tables that depend on the failed one keep their previous data. Fix the cause and run it again. |
+| The dashboard shows old numbers | Charts are remembered for an hour. Use **Refresh dashboard**. |
+| The data looks wrong | [Check it, then repair it](docs/operations.md#verify-loaded-data). |
+| A migration fails | [Read its log and try again](docs/operations.md#warehouse-migrations). |
 
-## More
+Still stuck? [Open an issue](https://github.com/bahaozsahin/pe-data-platform/issues) and include the
+error message.
 
-- [Operations](docs/operations.md): dbt and dashboard changes, migrations, replays, audits and repairs
-- [Architecture](docs/architecture.md): layers, contracts and the reasons behind decisions
-- [Roadmap](docs/roadmap.md): what is done, how it was verified, and Form ADV fund data next
-- [Contributing](CONTRIBUTING.md)
-- [MIT licence](LICENSE)
+## Learn more
+
+- [Architecture](docs/architecture.md): the layers, the tables and the reasons behind them
+- [How loading works](docs/loading.md): versions, checksums, transactions and recovery in detail
+- [Operations](docs/operations.md): commands for running, checking and repairing the pipeline
+- [Results](docs/verification.md): what was tested and what came out
+- [Roadmap](docs/roadmap.md): next, linking private funds to the advisers who run them
+- [Contributing](CONTRIBUTING.md): ideas, questions and fixes are welcome
+
+Released under the [MIT licence](LICENSE). This is an independent project, not connected to the SEC.
+Nothing here is investment advice.
