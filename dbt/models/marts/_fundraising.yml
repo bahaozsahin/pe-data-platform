@@ -135,7 +135,9 @@ models:
     columns:
       - name: accession_number
         description: The filing, in fct_filing.
-        data_tests: [not_null]
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('fct_filing'), field: accession_number}}
       - name: exemption_code
         description: The exemption, in dim_exemption.
         data_tests:

@@ -153,7 +153,7 @@ erDiagram
   the highest accession number wins. Older names stay in `stg_form_d__issuers`.
 - **One primary issuer.** `fct_filing.cik` is the primary issuer and `issuer_count` counts all
   of them. Issuers are grouped before the join, so amounts are never repeated. A filing with no
-  primary issuer or several fails a staging test, and the marts are not rebuilt.
+  primary issuer or several fails a staging test, and the fact tables and `dim_issuer` are not rebuilt.
 - **Two dates.** `filing_date` is when the SEC received the filing. `first_sale_date` can be
   years earlier.
 
