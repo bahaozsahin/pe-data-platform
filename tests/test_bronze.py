@@ -17,7 +17,7 @@ import pyarrow.parquet as pq
 import pytest
 from botocore.exceptions import ClientError
 
-from pe_platform import bronze, ingest, storage
+from pe_platform import bronze, ingest, manifest, storage
 from pe_platform.assets import common, maintenance
 from pe_platform.sources import RemoteFile
 
@@ -292,6 +292,22 @@ def test_backfill_recovery_and_provenance(legacy_source, lake, monkeypatch, conn
     monkeypatch.setattr(storage, "s3", lambda: pytest.fail("rerun accessed S3"))
     assert bronze.publish(b, ingest.form_d_table_name, "\t", "stale", backfill=True) is None
     assert backfill(dry_run=False).success
+
+
+@pytest.mark.parametrize("data", [
+    b"caf\xc3\xa9 \x96", b"caf\xc3\xa9 \x81 \x96", b"caf\xe9", "日本".encode(),
+])
+def test_legacy_text_from_the_old_decoder_is_recognised(data):
+    def table(text):
+        return pa.table({"name": [text, None, "x"]})
+
+    try:
+        old = data.decode("utf-8")
+    except UnicodeDecodeError:
+        old = data.decode("latin-1" if b"\x81" in data else "cp1252")
+    sha256 = manifest.content_sha256(table(ingest.decode(data)))
+    assert bronze._same_content(table(old), sha256)
+    assert not bronze._same_content(table(old + "é"), sha256)
 
 
 def test_one_bad_file_stops_no_other_until_a_newer_version_works(lake, monkeypatch, connect):

@@ -53,7 +53,7 @@ dbt runs inside Dagster through `dagster-dbt`.
 | Layer | Where | Written by | Contract |
 |---|---|---|---|
 | raw | `raw/{source}/period={p}/version={v}/{file}` | `raw_form_*` assets | Byte-exact upstream zip. Never overwritten or deleted. One object per revision. |
-| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
+| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. Bytes that are not UTF-8 are read as cp1252. |
 | rejects | `rejects/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
 | ops | `ops.ingestion_file` | Raw and bronze assets, backfill | One row per (source, file, version). Backfill sets only the manifest table count. |
 | ops | `ops.bronze_table` | Bronze assets and backfill | One manifest entry per published archive revision and logical table. |
@@ -803,7 +803,8 @@ Retrying skips committed revisions without lake access.
 Verify the archived ZIP, then apply the live parser, reject gate and checksum rules.
 Compare accepted and rejected totals separately against the original conversion.
 For legacy Parquet with matching file and version on every row, require identical
-ordered headers, row count and accepted content checksum. Conflicting evidence blocks
+ordered headers, row count and accepted content checksum. v1.0 garbled accents in files that mix
+UTF-8 and cp1252, so reread such text before comparing. Conflicting evidence blocks
 publication. Missing, empty, unattributed or other-revision files cannot corroborate
 the reconstructed values. Record these tables in the Dagster log. Legacy reject
 JSON lacks revision lineage, so only its original recorded total can be reconciled.

@@ -88,6 +88,15 @@ def test_parse_keeps_text_and_separates_bad_rows():
     assert rejects == [["2"]]
 
 
+@pytest.mark.parametrize("data,text", [
+    (b"\xef\xbb\xbfcaf\xc3\xa9", "café"),
+    (b"caf\xc3\xa9 \x96 caf\xe9", "café – café"),  # One bad byte must not garble the rest.
+    (b"\x81", "\x81"),  # Not a cp1252 character either.
+])
+def test_decode_mixed_encodings(data, text):
+    assert ingest.decode(data) == text
+
+
 def test_unclosed_quote_never_swallows_rows():
     rows = [f"{2000000 + i},name{i},x\r\n" for i in range(5)]
     free_text = '2000009,"First line\r\n2024, then 12 more\r\n",x\r\n'

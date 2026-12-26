@@ -1,4 +1,5 @@
 """Upstream -> raw zone (immutable archives) -> bronze zone (Parquet, all columns as text)."""
+import codecs
 import csv
 import hashlib
 import io
@@ -108,13 +109,20 @@ def form_d_table_name(member: str) -> str | None:
     return path.stem.lower() if path.suffix.lower() == ".tsv" else None
 
 
+def _decode_bad_bytes(err: UnicodeDecodeError) -> tuple[str, int]:
+    bad = err.object[err.start:err.end]
+    try:
+        return bad.decode("cp1252"), err.end
+    except UnicodeDecodeError:
+        return bad.decode("latin-1"), err.end  # never fails
+
+
+codecs.register_error("cp1252_bytes", _decode_bad_bytes)
+
+
 def decode(data: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")  # never fails
+    """Read UTF-8. Only the bytes that are not UTF-8 are read as cp1252."""
+    return data.decode("utf-8-sig", "cp1252_bytes")
 
 
 def parse_table(data: bytes, delimiter: str) -> tuple[pa.Table, list[list[str]]]:
