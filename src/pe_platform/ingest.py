@@ -6,13 +6,14 @@ import io
 import re
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 import pyarrow as pa
 
 from pe_platform import storage
-from pe_platform.sources import RemoteFile, retry_request
+from pe_platform.sources import RemoteFile, form_d_file, retry_request
 
 # Upstream has a few rows with unescaped quotes, mostly disciplinary free text. They are
 # quarantined; the floor stops a handful of them from failing a small table.
@@ -24,17 +25,38 @@ csv.field_size_limit(100_000_000)
 SWALLOWED_ROW = re.compile(r'\n"?\d{7,8}"?,')
 
 
+class RevisionMismatch(ValueError):
+    """The archive no longer has the revision identified during discovery."""
+
+
+def _validated_modified_at(remote: RemoteFile, headers: httpx.Headers) -> datetime | None:
+    if remote.source != "form_d":
+        return remote.modified_at
+    try:
+        actual = form_d_file(remote.name, remote.period, remote.url, headers)
+    except ValueError as exc:
+        raise RevisionMismatch(f"No usable revision for {remote.name}") from exc
+    if (actual.marker_type, actual.marker) != (remote.marker_type, remote.marker):
+        raise RevisionMismatch(f"Expected {remote.name} revision {remote.version}, rediscover it")
+    return actual.modified_at
+
+
 @retry_request
-def _fetch(url: str, headers: dict[str, str], target: Path) -> tuple[str, int]:
+def _fetch(
+    remote: RemoteFile, headers: dict[str, str], target: Path,
+) -> tuple[str, int, datetime | None]:
     digest, size = hashlib.sha256(), 0
-    with httpx.stream("GET", url, headers=headers, timeout=120, follow_redirects=True) as resp:
+    with httpx.stream(
+        "GET", remote.url, headers=headers, timeout=120, follow_redirects=True,
+    ) as resp:
         resp.raise_for_status()
+        modified_at = _validated_modified_at(remote, resp.headers)
         with target.open("wb") as out:
             for chunk in resp.iter_bytes(1 << 20):
                 out.write(chunk)
                 digest.update(chunk)
                 size += len(chunk)
-    return digest.hexdigest(), size
+    return digest.hexdigest(), size, modified_at
 
 
 def pending_downloads(files: list[RemoteFile], known: dict) -> list[RemoteFile]:
@@ -56,7 +78,7 @@ def download(remote: RemoteFile, headers: dict[str, str], run_id: str) -> None:
     key = f"raw/{remote.source}/period={remote.period}/version={remote.version}/{remote.name}"
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "archive.zip"
-        sha, size = _fetch(remote.url, headers, path)
+        sha, size, modified_at = _fetch(remote, headers, path)
         if remote.size is not None and size != remote.size:
             raise ValueError(f"{remote.name}: expected {remote.size} bytes, received {size}")
         with zipfile.ZipFile(path) as archive:
@@ -83,7 +105,7 @@ def download(remote: RemoteFile, headers: dict[str, str], run_id: str) -> None:
                     download_run_id, downloaded_at)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp())""",
                 (remote.source, remote.name, remote.version, remote.period, key, sha, size,
-                 remote.url, remote.marker_type, remote.marker, remote.modified_at, run_id),
+                 remote.url, remote.marker_type, remote.marker, modified_at, run_id),
             )
 
 

@@ -190,6 +190,10 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 
 ## Data quality
 
+- **Form D revisions.** Compare the original [revision marker](loading.md)
+  on the HEAD and GET responses before reading the archive. This adds no request. Eight
+  simulated conflicts stopped before reading or publishing data. A live 2026-Q3 download
+  matched on Last-Modified and passed ZIP integrity checks (3,652,689 bytes).
 - **Ingestion:** archive size checked against the catalogue, zip integrity tested, reject gate
   (fails above 1% malformed with more than 20 rows, or at 50%). An ADV value that contains the
   start of another filing's row also fails the file, because an unclosed quote swallowed that row.
