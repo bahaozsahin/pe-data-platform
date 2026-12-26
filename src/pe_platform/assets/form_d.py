@@ -1,4 +1,4 @@
-"""Form D (quarterly): upstream -> raw -> bronze."""
+"""Form D (quarterly): upstream -> raw -> bronze -> Postgres."""
 import os
 
 import dagster as dg
@@ -21,6 +21,12 @@ def bronze_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     return common.load_bronze(context, "form_d")
 
 
-assets = [raw_form_d, bronze_form_d]
+@dg.asset(group_name="form_d", deps=[bronze_form_d], kinds={"postgres"})
+def pg_bronze_form_d(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+    """Postgres bronze tables. Loads only quarters whose newest revision was never loaded."""
+    return common.load_warehouse(context, "form_d")
+
+
+assets = [raw_form_d, bronze_form_d, pg_bronze_form_d]
 job = dg.define_asset_job("form_d_job", dg.AssetSelection.groups("form_d"))
 schedule = dg.ScheduleDefinition(job=job, cron_schedule="30 6 * * *")

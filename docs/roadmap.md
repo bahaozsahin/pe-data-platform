@@ -1,14 +1,14 @@
 # Roadmap
 
-**Phase 1 in progress.** [All 11 ADV months](#full-adv-deployment) are loaded
+**Phases 1 and 2 done.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
 tested scenario. [Deep verification](architecture.md#deep-verification) finds
 changed values in loaded data and [forced repair](architecture.md#forced-repair)
 replaces them. [Recovery checks](#integrity-and-recovery-verification) complete PR 4D.
-The [ADV job](#adv-asset-verification) now loads new revisions into Postgres.
-Next, validate Form D on real archives.
+The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now load new
+revisions into Postgres. Next, build dbt staging.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -188,7 +188,7 @@ when splitting a phase into PRs.
 - [x] Connect the shared loader to [`pg_bronze_form_adv`](architecture.md#warehouse-assets).
   Load only new revisions, keep deliberate replays, and expose verified and rewritten
   rows, reused tables and duration in materialization metadata.
-- [ ] Add `pg_bronze_form_d` after [Form D works on real archives](#phase-2--validate-form-d-on-real-archives).
+- [x] Add `pg_bronze_form_d` after [Form D works on real archives](#phase-2--validate-form-d-on-real-archives).
 
 **Done when** a real ADV month reconciles, an unchanged rerun skips it, and an interrupted
 replacement leaves the previous data intact. Demonstrate recovery, schema evolution and
@@ -674,16 +674,45 @@ each run raises WAL for both strategies. No performance threshold is set yet.
 
 ### Phase 2 — Validate Form D on real archives
 
-- [ ] Run `form_d_job` with the [SEC contact configured locally](../README.md#run).
+- [x] Run `form_d_job` with the [SEC contact configured locally](../README.md#run).
   Verify archive discovery, revision markers, table names, headers, encoding and delimiters.
-- [ ] Reconcile accepted and rejected rows by table. Investigate missing tables and
+- [x] Reconcile accepted and rejected rows by table. Investigate missing tables and
   unexpected rejects before using the data for modelling.
-- [ ] Profile accessions, issuer sequences, primary issuer flags, CIKs and file numbers.
+- [x] Profile accessions, issuer sequences, primary issuer flags, CIKs and file numbers.
   Record how amendments, blank fields and indefinite offering amounts appear.
-- [ ] Turn observed edge cases into small synthetic regression fixtures.
+- [x] Turn observed edge cases into small synthetic regression fixtures.
 
 **Done when** a quarter reaches Postgres, an unchanged rerun downloads no archives,
 and the proposed staging keys and conversion rules have been checked against real rows.
+
+#### Form D verification
+
+`form_d_job` ran on seven real quarters, 2025-Q1 to 2026-Q3, in a new isolated stack.
+
+- All 824,393 rows in 42 table-periods were accepted, none rejected. Counts match the
+  physical lines of the archives. Every quarter has the same six tables and headers.
+- Files are UTF-8, tab-delimited and contain only ASCII. Quotes are plain text, not delimiters.
+- sec.gov sent `Last-Modified` and no ETag, so the date identifies the revision.
+- Reruns downloaded nothing and loaded nothing. Deep verification matched every row.
+
+Findings for staging, from 104,845 filings:
+
+| Field | Observed | Rule |
+|---|---|---|
+| `ACCESSIONNUMBER` | Unique in submissions and offerings. No orphans in any table. | Filing key |
+| Accession + `*_SEQ_KEY` | Unique in issuers, related persons, recipients and signatures. | Child key |
+| `IS_PRIMARYISSUER_FLAG` | Exactly one `YES` per filing, always sequence `101`. 1,468 other issuers. | Join the primary issuer |
+| `CIK` | 59 values have 7 digits, the rest 10. 559 CIKs have several names. | Left-pad to 10 |
+| `FILE_NUM` | Always padded with spaces. No two new notices share one. | Trim |
+| `FILING_DATE` | `02-JAN-2025`. Always inside its quarter. | `to_date(…, 'DD-MON-YYYY')` |
+| `SALE_DATE` | `2025-01-02`. Blank exactly when `YETTOOCCUR` is `true` (18,420). | Blank to null |
+| `TOTALOFFERINGAMOUNT` | 48,907 are `Indefinite`, and then so is `TOTALREMAINING`. | Null plus a flag |
+| `TOTALAMOUNTSOLD` | Always a number. 18,945 are zero. One exceeds its offering amount. | Keep zero as reported |
+| `SUBMISSIONTYPE` | 65,550 `D` and 39,295 `D/A`, matching `ISAMENDMENT`. | Do not count `D/A` as new |
+| `PREVIOUSACCESSIONNUMBER` | Set on every amendment and no new notice. One is missing a leading zero. | Warn on a bad format |
+
+Missing values are empty strings, never nulls. `SIC_CODE` is blank in 98% of filings.
+Amounts go up to 591 billion, so use `numeric` and not `integer`.
 
 ### Phase 3 — Build dbt staging and automated checks
 

@@ -69,7 +69,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
-| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [ADV asset](#warehouse-assets) or manually. The Form D asset is planned. |
+| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [source assets](#warehouse-assets) or manually. |
 | staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -361,7 +361,7 @@ replays and repairs.
 
 ### Warehouse assets
 
-`pg_bronze_form_adv` runs after `bronze_form_adv` in `form_adv_job` and calls the
+`pg_bronze_form_adv` and `pg_bronze_form_d` run last in their source's job and call the
 [load manager](#load-locking-and-replanning) once per pending period, oldest first.
 A period is pending when its newest published revision has no row in
 `ops.warehouse_load`. The history is the only state, so an interrupted run resumes
@@ -850,7 +850,7 @@ An incompatible or missing checksum cannot establish that source data changed.
 | Asset group | Assets (in order) | Job | Schedule |
 |---|---|---|---|
 | `form_adv` | `raw_form_adv` → `bronze_form_adv` → [`pg_bronze_form_adv`](#warehouse-assets) | `form_adv_job` | daily 06:00, off by default |
-| `form_d` | `raw_form_d` → `bronze_form_d` → `pg_bronze_form_d` *planned* | `form_d_job` | daily 06:30, off by default |
+| `form_d` | `raw_form_d` → `bronze_form_d` → [`pg_bronze_form_d`](#warehouse-assets) | `form_d_job` | daily 06:30, off by default |
 | `dbt` *planned* | one asset per dbt model, depending on the `pg_bronze_*` assets | one transform job | after ingestion |
 | `entity_resolution` *planned* | Splink clusters from staging | part of the transform job | after staging |
 
@@ -916,8 +916,8 @@ Grains and keys are confirmed against real data when each staging model is built
 
 ## Build order
 
-1. Implement [transactional row loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets.
-2. First real Form D run; confirm the page links and TSV parsing.
+1. Implement [transactional row loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets. Done.
+2. [First real Form D run](roadmap.md#form-d-verification); confirm the page links and TSV parsing. Done.
 3. dbt project: staging models for the tables the marts need.
 4. Marts for the data model above, with tests.
 5. Splink entity resolution and `dim_entity`.
