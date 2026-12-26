@@ -95,9 +95,11 @@ services:
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
       SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
       SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+      BI_READER_PASSWORD: ${BI_READER_PASSWORD}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
     volumes:
       - ./docker/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ./docker/superset/dashboards:/app/dashboards:ro
     command:
       - /bin/sh
       - -c

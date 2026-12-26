@@ -1,0 +1,19 @@
+slice_name: Amendments
+description: Filings that update an earlier notice.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: amendments
+  y_axis_format: ',d'
+  subheader: Updates to an earlier notice
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: bfdedcae-d84c-52f3-a977-84066f548cdb
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

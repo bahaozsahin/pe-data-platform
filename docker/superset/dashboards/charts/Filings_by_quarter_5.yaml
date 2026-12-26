@@ -1,0 +1,33 @@
+slice_name: Filings by quarter
+description: By the quarter the SEC received the filing.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  adhoc_filters: []
+  metrics:
+  - new_notices
+  - amendments
+  y_axis_format: ',d'
+  show_legend: true
+  legendOrientation: top
+  legendType: scroll
+  x_axis: source_period
+  x_axis_sort_asc: true
+  groupby: []
+  row_limit: 1000
+  orientation: vertical
+  color_scheme: supersetColors
+  rich_tooltip: true
+  truncate_metric: true
+  xAxisLabelInterval: '0'
+  show_value: true
+  y_axis_title_margin: 15
+  x_axis_title_margin: 15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 63a0cbfd-18f0-50c6-a5d0-e23a5c470826
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

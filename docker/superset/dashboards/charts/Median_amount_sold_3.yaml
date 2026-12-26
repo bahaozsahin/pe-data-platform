@@ -1,0 +1,19 @@
+slice_name: Median amount sold
+description: New notices that report a sale. Total since the offering began.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: median_amount_sold
+  y_axis_format: $,.3s
+  subheader: New notices with sales, total to date
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: e80fde79-5ac3-5846-ba66-11c911695bd2
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

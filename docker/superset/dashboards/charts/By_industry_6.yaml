@@ -1,0 +1,29 @@
+slice_name: By industry
+description: Industry as the filer reported it.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  adhoc_filters: []
+  groupby:
+  - industry_group
+  query_mode: aggregate
+  metrics:
+  - new_notices
+  - amendments
+  - issuers
+  - median_amount_sold
+  - nothing_sold_yet
+  timeseries_limit_metric: new_notices
+  order_desc: true
+  row_limit: 100
+  server_pagination: false
+  table_timestamp_format: smart_date
+  show_cell_bars: false
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 25c1f9cb-b0cc-544d-b2dd-870ed48a377c
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc

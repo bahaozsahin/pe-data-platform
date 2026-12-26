@@ -425,6 +425,24 @@ Which filings each measure uses:
 
 `total_amount_sold` is the total since the offering began, not money raised in the quarter.
 
+### Fundraising dashboard
+
+The Superset export in `docker/superset/dashboards/` holds the connection, dataset, charts
+and dashboard. Measures are saved in the dataset, so every chart uses the same rule:
+
+| Dashboard measure | Filings |
+|---|---|
+| New notices, Amendments, Issuers | As in the [table above](#form-d-marts) |
+| Median amount sold | New notices that report more than zero |
+| Nothing sold yet | Share of new notices that report zero |
+
+- **Zeros are shown apart.** About a quarter of new notices report nothing sold. For private
+  equity funds it is half, so a median that includes them would be $0.
+- **Quarter** is the SEC data set the filing came in, not the quarter of the first sale.
+- **No stored password.** Superset connects as `bi_reader`, which reads only `marts`.
+  `superset_config.py` adds the password from `.env` at connect time, so it is never saved
+  in Superset or in an export.
+
 ### Source period tracking
 
 After `dbt_models`, the `source_periods` check records rows per quarter and the share of
@@ -993,6 +1011,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Preserve the original physical load across reuse | Reissues can confirm existing data without rewriting lineage or following a chain of loads. | One table-period contains rows supplied by multiple loads. |
 | Compare manifests on demand with one SQL function | History and selective loading share comparison rules while choosing their own predecessors. | Measured metadata query costs justify caching results. |
 | One Dagster module per source or layer | Parallel branches add modules instead of editing one shared file; asset keys do not depend on the module. | A source needs shared state with another. |
+| Dashboard files loaded by a command | Loading them at every start would silently undo edits made in Superset. | Dashboards are only changed in Git. |
 | Superset without Redis/Celery | Single local user; file cache is enough. | More than one user. |
 
 ## Build order

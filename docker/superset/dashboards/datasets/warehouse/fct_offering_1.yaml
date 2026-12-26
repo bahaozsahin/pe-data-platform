@@ -1,0 +1,188 @@
+table_name: fct_offering
+main_dttm_col: filing_date
+currency_code_column: null
+description: 'One row per Form D filing. Use the saved metrics: amendments restate
+  earlier amounts.'
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: marts
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: c230ffa5-e87c-5612-8db7-37727848b7dc
+metrics:
+- metric_name: median_amount_sold
+  verbose_name: Median amount sold
+  metric_type: null
+  expression: PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_amount_sold) FILTER
+    (WHERE NOT is_amendment AND total_amount_sold > 0)
+  description: New notices that report a sale. Total since the offering began.
+  d3format: $,.3s
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: nothing_sold_yet
+  verbose_name: Nothing sold yet
+  metric_type: null
+  expression: AVG(CASE WHEN total_amount_sold = 0 THEN 1.0 ELSE 0 END) FILTER (WHERE
+    NOT is_amendment)
+  description: Share of new notices that report zero sold.
+  d3format: .0%
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: new_notices
+  verbose_name: New notices
+  metric_type: null
+  expression: COUNT(*) FILTER (WHERE NOT is_amendment)
+  description: First filings of an offering.
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: amendments
+  verbose_name: Amendments
+  metric_type: null
+  expression: COUNT(*) FILTER (WHERE is_amendment)
+  description: Filings that update an earlier notice.
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: issuers
+  verbose_name: Issuers
+  metric_type: null
+  expression: COUNT(DISTINCT cik)
+  description: Different primary issuers of new notices and amendments.
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: fund_type
+  verbose_name: Fund type
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: COALESCE(investment_fund_type, 'Not a pooled fund')
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: industry_group
+  verbose_name: Industry
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: source_period
+  verbose_name: Quarter
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: is_amendment
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: filing_date
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: total_amount_sold
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: investment_fund_type
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: accession_number
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: cik
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 376c009a-8fc7-55fb-b311-0ed58519f55a

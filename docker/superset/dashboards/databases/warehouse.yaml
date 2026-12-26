@@ -1,0 +1,14 @@
+database_name: warehouse
+sqlalchemy_uri: postgresql+psycopg2://bi_reader@postgres:5432/warehouse
+cache_timeout: null
+expose_in_sqllab: true
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: true
+extra: {}
+impersonate_user: false
+configuration_method: sqlalchemy_form
+uuid: 376c009a-8fc7-55fb-b311-0ed58519f55a
+version: 1.0.0

@@ -1,6 +1,6 @@
 # Roadmap
 
-**Phases 1 to 4 done.** [All 11 ADV months](#full-adv-deployment) are loaded
+**Phases 1 to 5 done.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
@@ -9,7 +9,8 @@ changed values in loaded data and [forced repair](architecture.md#forced-repair)
 replaces them. [Recovery checks](#integrity-and-recovery-verification) complete PR 4D.
 The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now load new
 revisions into Postgres. [Form D staging](#form-d-staging-verification) and the [marts](#form-d-marts-verification)
-are built with dbt. Next, build the fundraising dashboard.
+are built with dbt, and the [dashboard](#fundraising-dashboard-verification) runs on them.
+Next, verify the complete pipeline.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -793,14 +794,27 @@ isolated stack. All 49 dbt steps ran in under 5 s, with one known warning.
 
 ### Phase 5 — Build the fundraising dashboard
 
-- [ ] Connect Superset as `bi_reader`. Verify it can query marts and cannot read bronze or staging.
-- [ ] Show new notices, amendments, distinct issuers and median reported amounts sold.
+- [x] Connect Superset as `bi_reader`. Verify it can query marts and cannot read bronze or staging.
+- [x] Show new notices, amendments, distinct issuers and median reported amounts sold.
   Add filters for period, industry and fund type. Explain the population behind each metric.
-- [ ] Compare filtered and unfiltered results with SQL. Export the dashboard without credentials
+- [x] Compare filtered and unfiltered results with SQL. Export the dashboard without credentials
   and restore it in a fresh Superset instance.
 
 **Done when** the restored dashboard reproduces the verified figures and a reader can
 distinguish reported amounts sold from capital raised during a quarter.
+
+#### Fundraising dashboard verification
+
+The [dashboard](architecture.md#fundraising-dashboard) ran on the seven real quarters in an
+isolated stack.
+
+- All five measures match figures computed in Python from the raw bronze text. This covers the
+  total, every combination of quarter, industry and fund type, and four filters: 614 groups.
+- Through Superset, `bi_reader` reads `marts` and is refused on `staging`, `bronze` and writes.
+- The export has no password. Loaded into an empty Superset, it gave the same 614 results, and
+  exporting it again gave the same content.
+- The page explains that amounts sold are totals since the offering began. Filters accept only
+  listed values, so a typing mistake cannot show zeros.
 
 ### Phase 6 — Verify the complete pipeline
 

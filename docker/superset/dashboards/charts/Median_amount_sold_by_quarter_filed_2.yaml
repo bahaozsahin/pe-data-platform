@@ -1,0 +1,31 @@
+slice_name: Median amount sold by quarter filed
+description: New notices with sales. Total since the offering began, not raised in
+  the quarter.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  adhoc_filters: []
+  metrics:
+  - median_amount_sold
+  y_axis_format: $,.3s
+  show_legend: false
+  x_axis: source_period
+  x_axis_sort_asc: true
+  groupby: []
+  row_limit: 1000
+  orientation: vertical
+  color_scheme: supersetColors
+  rich_tooltip: true
+  truncate_metric: true
+  xAxisLabelInterval: '0'
+  show_value: true
+  y_axis_title_margin: 15
+  x_axis_title_margin: 15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: b901c88a-1d7f-5e92-b66a-bd1f0f5958fa
+version: 1.0.0
+dataset_uuid: c230ffa5-e87c-5612-8db7-37727848b7dc
