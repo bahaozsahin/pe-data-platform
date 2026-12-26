@@ -26,12 +26,22 @@ Rules for anyone changing this repo, human or agent. Design rules live in
   | Docs | `docs/`, `README.md`, `CONTRIBUTING.md` |
 
 - **Shared files are changed by one open branch at a time:** `docker-compose.yml`,
-  `pyproject.toml`, `docker/postgres/init.sh`, `docs/architecture.md`.
+  `pyproject.toml`, `constraints.txt`, `docker/postgres/init.sh`, `docs/architecture.md`.
   Check open PRs before editing one; if another branch has it, wait for that merge and rebase.
 - **Dagster code is split per source or layer** in `src/pe_platform/assets/`. A new source or layer
   is a new module there plus one line in `definitions.py`, which only collects, so parallel
   branches rarely touch the same file.
 - If other files keep conflicting, split them the same way.
+
+## Python packages
+
+[`constraints.txt`](constraints.txt) pins every installed package, including indirect ones. The
+image and CI install from it, and CI fails if the two differ. After changing a package in
+`pyproject.toml`, or to take updates, write the list again and run the tests:
+
+```sh
+docker run --rm -v ./:/app -w /app python:3.12.16-slim-trixie sh -c 'pip install -q -e ".[dev]" && pip freeze --exclude-editable > constraints.txt'
+```
 
 ## Pull requests
 
