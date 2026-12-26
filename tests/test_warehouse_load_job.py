@@ -10,7 +10,7 @@ from pe_platform import storage
 from pe_platform.assets import common, warehouse_load
 from pe_platform.definitions import defs
 from pe_platform.warehouse.load_manager import LoadBusy
-from pe_platform.warehouse.planner import PlanningError
+from pe_platform.warehouse.planner import PlanningError, Revision
 from pe_platform.warehouse.recovery import UnresolvedLoadCommit
 
 OP = "load_bronze_period"
@@ -24,12 +24,20 @@ def execute(source="form_adv", period="2026-01", **options):
 
 
 @pytest.mark.parametrize("options", [
-    {"period": "2026-13"}, {"source": "unknown"}, {"source": "form_d"},
-    {"version": "A"}, {"file_name": "jan", "version": " "},
+    {"period": ""}, {"period": "2026-13"}, {"period": "2026-Q1"}, {"source": "unknown"},
+    {"source": "form_d"}, {"source": "form_d", "period": "2026-Q5"},
+    {"file_name": "jan"}, {"version": "A"}, {"file_name": "jan", "version": " "},
 ])
 def test_invalid_config_never_loads(monkeypatch, options):
     monkeypatch.setattr(warehouse_load, "manage_load", lambda *a, **k: pytest.fail("load"))
     assert not execute(dry_run=False, **options).success
+
+
+def test_quarterly_replay_target_defaults_to_a_preview():
+    config = warehouse_load.LoadConfig(
+        source="form_d", period="2026-Q1", file_name="quarter", version="B",
+    )
+    assert config.dry_run and config.target() == Revision("quarter", "B")
 
 
 @pytest.mark.parametrize("uncertain", [True, False])

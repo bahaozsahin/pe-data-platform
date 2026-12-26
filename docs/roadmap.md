@@ -90,7 +90,7 @@ when splitting a phase into PRs.
 - [x] **4B.3b.1** [Serialize schema managers and reconcile interrupted commits](architecture.md#schema-locking-and-recovery).
   Pin the revision across bounded retries, verify the final catalog under lock
   and count committed changes from the audit ledger.
-- [x] **4B.3b.2** Add a [manual Dagster job](architecture.md#manual-schema-preparation)
+- [x] **4B.3b.2** Add a [manual Dagster job](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/architecture.md#manual-schema-preparation)
   for one source-period with dry run enabled by default and optional historical
   replay. Pass the real run ID and report changes,
   retries and timing. Use the manager's retry budget. Verify preparation, reader
@@ -151,24 +151,24 @@ when splitting a phase into PRs.
 
 ##### PR 4E — Performance and availability checks
 
-- [x] **4E.1** Add a [read-only observer](architecture.md#measuring-warehouse-writes)
+- [x] **4E.1** Add a [read-only observer](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/architecture.md#measuring-warehouse-writes)
   in a separate tooling PR. Sample availability or consistent multi-table
   snapshots. Report latency, gaps, errors, timeouts, optional lock observations
   and cluster WAL growth as JSON. Test commit, rollback and contention.
 - [x] **4E.2a** Check physical and audited history in one reader snapshot.
   Distinguish unconfirmed, removed and empty tables. Verify original suppliers,
   period totals and first and last load IDs across commits and rollbacks.
-- [x] **4E.2b.1** [Generate deterministic local datasets](../scripts/benchmarks/README.md)
+- [x] **4E.2b.1** [Generate deterministic local datasets](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/scripts/benchmarks/README.md)
   with configurable table sizes, seeds, manifests and expected actions for
   initial loads, reruns, reissues, small and large corrections, reject changes,
   column reorder and addition, empty and removed tables, and replay.
-- [x] **4E.2b.2a** [Publish individual revisions](../scripts/benchmarks/README.md)
+- [x] **4E.2b.2a** [Publish individual revisions](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/scripts/benchmarks/README.md)
   to an isolated database and lake. Validate the fixture, construct deterministic
   ZIPs and verify existing evidence before accepting an ordered repeat.
-- [x] **4E.2b.2b.1** [Prepare scenario prerequisites](../scripts/benchmarks/README.md)
+- [x] **4E.2b.2b.1** [Prepare scenario prerequisites](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/scripts/benchmarks/README.md)
   and resume valid partial setups. Check counts, suppliers and the remaining
   plan. Leave the final operation and its required DDL pending.
-- [x] **4E.2b.2b.2a** [Verify each baseline](architecture.md#verifying-benchmark-baselines)
+- [x] **4E.2b.2b.2a** [Verify each baseline](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/architecture.md#verifying-benchmark-baselines)
   against its fixture in read-only mode.
   Recompute physical checksums, inspect schemas and indexes, normalize audit
   and supplier identities and save a versioned fingerprint.
@@ -250,7 +250,7 @@ verified recovery, attribution across runs and the final read-only check.
 
 #### ADV schema deployment
 
-**4B.3b.2** — Ran the [manual job](operations.md#prepare-postgresql-bronze-schemas)
+**4B.3b.2** — Ran the [manual job](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/operations.md#prepare-postgresql-bronze-schemas)
 against 1,111 published ADV manifests from January through November 2026 in an
 isolated Docker stack. The January preview left the catalog unchanged. Applying
 its exact filename and version created 101 tables and 101 valid period indexes
