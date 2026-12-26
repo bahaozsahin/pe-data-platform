@@ -1,4 +1,4 @@
-table_name: fct_offering
+table_name: fct_filing
 main_dttm_col: filing_date
 currency_code_column: null
 description: 'One row per Form D filing. Use the saved metrics: amendments restate

@@ -1,0 +1,22 @@
+exemption_code,exemption_name,law,description
+04,Rule 504(b)(1),Securities Act,"Small offerings, without one of the three state conditions below"
+04.1,Rule 504(b)(1)(i),Securities Act,"Small offerings, sold only in states that register them"
+04.2,Rule 504(b)(1)(ii),Securities Act,"Small offerings, registered in one state and also sold in states without registration"
+04.3,Rule 504(b)(1)(iii),Securities Act,"Small offerings, sold only to accredited investors under state exemptions that allow advertising"
+06b,Rule 506(b),Securities Act,No limit on the amount and no public advertising
+06c,Rule 506(c),Securities Act,"No limit on the amount, public advertising allowed, accredited investors only"
+4a5,Section 4(a)(5),Securities Act,"Small offerings sold only to accredited investors, no public advertising"
+3C,Section 3(c),Investment Company Act,Heading for the exclusions below. Always reported together with one of them
+3C.1,Section 3(c)(1),Investment Company Act,"Funds with at most 100 owners, or 250 for some venture capital funds"
+3C.2,Section 3(c)(2),Investment Company Act,Underwriters and brokers
+3C.3,Section 3(c)(3),Investment Company Act,"Banks, insurance companies and similar institutions"
+3C.4,Section 3(c)(4),Investment Company Act,Small loan and similar lending businesses
+3C.5,Section 3(c)(5),Investment Company Act,"Businesses that finance sales, buy receivables or invest in mortgages and real estate"
+3C.6,Section 3(c)(6),Investment Company Act,"Companies mainly in the businesses of 3(c)(3), 3(c)(4) or 3(c)(5)"
+3C.7,Section 3(c)(7),Investment Company Act,"Funds owned by qualified purchasers, meaning very wealthy or institutional investors"
+3C.9,Section 3(c)(9),Investment Company Act,"Owners of oil, gas and other mineral royalties or leases"
+3C.10,Section 3(c)(10),Investment Company Act,"Charitable, religious and educational organizations"
+3C.11,Section 3(c)(11),Investment Company Act,Employee pension and profit-sharing plans
+3C.12,Section 3(c)(12),Investment Company Act,Voting trusts that hold the securities of one issuer
+3C.13,Section 3(c)(13),Investment Company Act,Committees that protect security holders
+3C.14,Section 3(c)(14),Investment Company Act,Church plans

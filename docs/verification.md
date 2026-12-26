@@ -184,7 +184,7 @@ because the dashboard does not use Form ADV. The full work log is in the
 |---|---|
 | Bronze, 6 tables | 824,393, with 0 rejected |
 | Staging: submissions, issuers, offerings | 104,845, 106,313 and 104,845 |
-| Marts: `fct_offering`, `dim_issuer` | 104,845 and 78,866 |
+| Marts: `fct_offering` (now `fct_filing`), `dim_issuer` | 104,845 and 78,866 |
 
 | Run | `form_d_job` | `dbt_job` | Peak memory, all containers |
 |---|---|---|---|

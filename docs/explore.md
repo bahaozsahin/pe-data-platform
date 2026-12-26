@@ -6,19 +6,51 @@ Start the project with the [quick start](../README.md#try-it), then open a datab
 docker compose exec postgres psql -U warehouse -d warehouse
 ```
 
-Two tables hold the results. `marts.fct_offering` has one row per filing, and `marts.dim_issuer` has
-one row per issuer, identified by its SEC company number (CIK).
+`marts.fct_filing` has one row per filing and `marts.fct_offering` one row per offering, with its newest
+amounts. `marts.dim_issuer`, `marts.dim_industry` and `marts.dim_exemption` describe them. The
+[architecture](architecture.md#form-d-marts) shows how they connect.
 
-## Which industries file the most new offerings?
+## Which sectors file the most new offerings?
 
 ```sql
-SELECT industry_group, count(*) AS new_offerings,
+SELECT sector, count(*) AS new_offerings,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY total_amount_sold)
            FILTER (WHERE total_amount_sold > 0) AS median_sold
-FROM marts.fct_offering
+FROM marts.fct_filing
+JOIN marts.dim_industry USING (industry_group)
 WHERE NOT is_amendment
-GROUP BY industry_group
+GROUP BY sector
 ORDER BY new_offerings DESC;
+```
+
+## Who may advertise their offering?
+
+Rule 506(c) lets an issuer advertise to the public if every buyer is an accredited investor. From
+2025-Q1 through 2026-Q3, 11% of new offerings used it: 4.5% of venture capital funds, but 15% of
+companies and others outside pooled funds.
+
+```sql
+SELECT investment_fund_type, count(*) AS new_offerings,
+       round(100.0 * count(e.exemption_code) / count(*), 1) AS percent_506c
+FROM marts.fct_filing f
+LEFT JOIN marts.bridge_filing_exemption e
+       ON e.accession_number = f.accession_number AND e.exemption_code = '06c'
+WHERE NOT is_amendment
+GROUP BY investment_fund_type
+ORDER BY new_offerings DESC;
+```
+
+## What happened to offerings that started with no sales?
+
+Of the 17,124 new offerings that first reported zero, 2,580 filed an update and 1,991 now report
+sales. The other 14,544 filed nothing further, so their later sales are unknown.
+
+```sql
+SELECT count(*) AS started_at_zero,
+       count(*) FILTER (WHERE filing_count > 1) AS updated,
+       count(*) FILTER (WHERE total_amount_sold > 0) AS now_with_sales
+FROM marts.fct_offering
+WHERE notice_amount_sold = 0;
 ```
 
 ## Follow one number back to the SEC
@@ -29,7 +61,7 @@ filing to the archived file that supplied its row.
 ```sql
 SELECT f.accession_number, d.entity_name, f.total_amount_sold,
        o."TOTALAMOUNTSOLD" AS bronze_text, i.source_url, i.version, i.sha256
-FROM marts.fct_offering f
+FROM marts.fct_filing f
 JOIN marts.dim_issuer d USING (cik)
 JOIN bronze.form_d__offering o ON o."ACCESSIONNUMBER" = f.accession_number
 JOIN ops.ingestion_file i ON (i.source, i.file_name, i.version)
@@ -55,4 +87,4 @@ Amendments repeat the total of their offering, so never add them up. Across the 
 summing all filings would give $21.94 trillion, compared with $1.26 trillion for new notices alone.
 
 Issuer names can change. `dim_issuer` uses the name in the newest filing of each CIK. The
-[architecture](architecture.md#form-d-marts) explains both tables in more detail.
+[architecture](architecture.md#form-d-marts) explains the tables in more detail.

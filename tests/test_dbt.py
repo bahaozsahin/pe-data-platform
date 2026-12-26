@@ -71,7 +71,8 @@ def warehouse(connect):
         for model in dbt.FORM_D_MODELS:
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(
                 sql.Identifier("staging", model)))
-        conn.execute("DROP TABLE IF EXISTS marts.dim_issuer, marts.fct_offering")
+        conn.execute("""DROP TABLE IF EXISTS marts.fct_filing, marts.fct_offering, marts.dim_issuer,
+                        marts.dim_industry, marts.dim_exemption, marts.bridge_filing_exemption""")
 
 
 def build(target):
@@ -95,7 +96,7 @@ def test_models_depend_on_the_postgres_load():
     for model in dbt.FORM_D_MODELS:
         asset = graph.get(dg.AssetKey(model))
         assert asset.parent_keys == {dg.AssetKey("pg_bronze_form_d")}
-    offering = graph.get(dg.AssetKey(["marts", "fct_offering"]))
+    offering = graph.get(dg.AssetKey(["marts", "fct_filing"]))
     assert offering.parent_keys == set(map(dg.AssetKey, dbt.FORM_D_MODELS))
 
 
@@ -130,7 +131,7 @@ def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
     with warehouse() as conn:
         filings = conn.execute("""
             SELECT submission_type, is_amendment, total_amount_sold, cik, issuer_count, file_number
-            FROM marts.fct_offering ORDER BY accession_number""").fetchall()
+            FROM marts.fct_filing ORDER BY accession_number""").fetchall()
         assert [tuple(f.values()) for f in filings] == [
             ("D", False, 100, "0001234567", 2, "021-000001"),
             ("D/A", True, 150, "0001234567", 1, "021-000001"),
@@ -147,7 +148,7 @@ def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
     assert bad["form_d_issuer_key_is_unique"] == "fail"
     assert bad["form_d_one_primary_issuer_per_filing"] == "fail"
     # A failed test stops the tables behind it.
-    assert bad["dim_issuer"] == bad["fct_offering"] == "skipped"
+    assert bad["dim_issuer"] == bad["fct_filing"] == bad["fct_offering"] == "skipped"
     # Text that is not a number stops the model. The previous table stays.
     assert bad["stg_form_d__offerings"] == "error"
     assert bad["form_d_rows_match_bronze"] == "skipped"
