@@ -10,10 +10,9 @@ from pathlib import Path
 
 import httpx
 import pyarrow as pa
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from pe_platform import storage
-from pe_platform.sources import RemoteFile
+from pe_platform.sources import RemoteFile, retry_request
 
 # Upstream has a few rows with unescaped quotes, mostly disciplinary free text. They are
 # quarantined; the floor stops a handful of them from failing a small table.
@@ -25,18 +24,7 @@ csv.field_size_limit(100_000_000)
 SWALLOWED_ROW = re.compile(r'\n"?\d{7,8}"?,')
 
 
-def _transient(err: BaseException) -> bool:
-    if isinstance(err, httpx.HTTPStatusError):
-        return err.response.status_code == 429 or err.response.status_code >= 500
-    return isinstance(err, httpx.TransportError)
-
-
-@retry(
-    retry=retry_if_exception(_transient),
-    stop=stop_after_attempt(4),
-    wait=wait_exponential(min=2, max=60),
-    reraise=True,
-)
+@retry_request
 def _fetch(url: str, headers: dict[str, str], target: Path) -> tuple[str, int]:
     digest, size = hashlib.sha256(), 0
     with httpx.stream("GET", url, headers=headers, timeout=120, follow_redirects=True) as resp:

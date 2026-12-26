@@ -8,10 +8,25 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
 
 import httpx
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 ADV_BASE = "https://reports.adviserinfo.sec.gov/reports/foia"
 FORM_D_PAGE = "https://www.sec.gov/dera/data/form-d"
 SEC_DELAY_SECONDS = 0.2  # SEC allows at most 10 requests per second
+
+
+def _transient(err: BaseException) -> bool:
+    if isinstance(err, httpx.HTTPStatusError):
+        return err.response.status_code == 429 or err.response.status_code >= 500
+    return isinstance(err, httpx.TransportError)
+
+
+retry_request = retry(
+    retry=retry_if_exception(_transient),
+    stop=stop_after_attempt(4),
+    wait=wait_exponential(min=2, max=60),
+    reraise=True,
+)
 
 
 @dataclass(frozen=True)
@@ -80,6 +95,7 @@ def parse_adv_catalogue(catalogue: dict, start_year: int) -> list[RemoteFile]:
     return sorted(found, key=lambda f: f.period)
 
 
+@retry_request
 def discover_adv(start_year: int) -> list[RemoteFile]:
     resp = httpx.get(f"{ADV_BASE}/reports_metadata.json", headers=adv_headers(), timeout=60)
     resp.raise_for_status()
@@ -114,6 +130,7 @@ def form_d_file(name: str, period: str, url: str, headers: httpx.Headers) -> Rem
     )
 
 
+@retry_request
 def discover_form_d(start_year: int) -> list[RemoteFile]:
     found = []
     with httpx.Client(headers=sec_headers(), timeout=60, follow_redirects=True) as client:
