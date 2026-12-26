@@ -74,6 +74,60 @@ Dagster runs these steps and shows how each table is built:
 
 ![Dagster lineage from the raw Form D files to the final tables, with all checks passed](docs/images/dagster-lineage.png)
 
+### Data model
+
+A filing is one form sent to the SEC. An offering is one raise, which can have several filings. These
+are the main columns:
+
+```mermaid
+erDiagram
+    dim_issuer ||--o{ fct_filing : "files"
+    dim_issuer ||--o{ fct_offering : "raises"
+    dim_industry ||--o{ fct_filing : "classifies"
+    dim_industry ||--o{ fct_offering : "classifies"
+    fct_offering ||--|{ fct_filing : "is updated by"
+    fct_filing ||--o{ bridge_filing_exemption : "claims"
+    dim_exemption ||--o{ bridge_filing_exemption : "explains"
+
+    fct_filing {
+        text accession_number PK
+        text file_number FK
+        text cik FK
+        text industry_group FK
+        date filing_date
+        boolean is_amendment
+        numeric total_amount_sold
+    }
+    fct_offering {
+        text file_number PK
+        text cik FK
+        text industry_group FK
+        date latest_filing_date
+        numeric notice_amount_sold
+        numeric total_amount_sold
+    }
+    dim_issuer {
+        text cik PK
+        text entity_name
+        text state_or_country
+    }
+    dim_industry {
+        text industry_group PK
+        text sector
+    }
+    dim_exemption {
+        text exemption_code PK
+        text exemption_name
+        text law
+    }
+    bridge_filing_exemption {
+        text accession_number PK, FK
+        text exemption_code PK, FK
+    }
+```
+
+The [architecture](docs/architecture.md#form-d-marts) explains when to use which table.
+
 A second source, [Form ADV](https://adviserinfo.sec.gov/adv), describes investment advisers and the
 funds they run. An [optional job](docs/operations.md#load-new-data) loads its 10 million rows into
 bronze, but they are not modeled yet. Linking those funds to their Form D filings is
