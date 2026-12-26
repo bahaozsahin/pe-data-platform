@@ -13,8 +13,6 @@ only open-source tools.
 
 **Stack:** Python · Dagster · PostgreSQL · dbt · Superset · Parquet on S3-compatible storage · Docker · GitHub Actions
 
-**No setup needed:** [browse the tables, their tests and how they connect](https://bahaozsahin.github.io/pe-data-platform/).
-
 **Jump to:** [What it demonstrates](#what-it-demonstrates) · [What the data shows](#what-the-data-shows) ·
 [How it works](#how-it-works) · [Try it](#try-it) · [Can I trust it?](#can-i-trust-it) · [More](#learn-more)
 
