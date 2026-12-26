@@ -1,4 +1,4 @@
-"""Transformations: Postgres bronze -> staging, with the dbt project in `dbt/`."""
+"""Transformations: Postgres bronze -> staging -> marts, with the dbt project in `dbt/`."""
 from pathlib import Path
 
 import dagster as dg

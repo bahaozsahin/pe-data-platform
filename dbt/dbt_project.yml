@@ -8,5 +8,6 @@ flags:
 models:
   pe_platform:
     +meta: {dagster: {group: dbt}}
-    staging:
-      +materialized: table
+    +materialized: table
+    marts:
+      +schema: marts

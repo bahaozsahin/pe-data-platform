@@ -1,0 +1,64 @@
+version: 2
+
+models:
+  - name: dim_issuer
+    description: >
+      One row per company that issued securities in a Form D filing, as described in its
+      newest filing. Includes companies that were never the primary issuer.
+    columns:
+      - name: cik
+        data_tests: [unique, not_null]
+      - name: entity_name
+        data_tests: [not_null]
+      - name: newest_accession_number
+        description: The filing that supplied this row.
+        data_tests: [not_null]
+
+  - name: fct_offering
+    description: >
+      One row per Form D filing. Count or add up new notices with `not is_amendment`. An
+      amendment restates the totals of its offering, so adding it counts the money twice.
+    columns:
+      - name: accession_number
+        data_tests: [unique, not_null]
+      - name: cik
+        description: The primary issuer. Every filing has exactly one.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_issuer'), field: cik}}
+      - name: submission_type
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [D, D/A]}}
+      - name: is_amendment
+        data_tests: [not_null]
+      - name: filing_date
+        description: When the SEC received the filing. Use it for activity over time.
+        data_tests: [not_null]
+      - name: first_sale_date
+        description: When the offering first sold, often long before the filing. Null if not yet.
+      - name: total_amount_sold
+        description: Dollars sold since the offering began, not during the quarter.
+        data_tests: [not_null]
+      - name: total_offering_amount
+        description: Null when the filer answered "Indefinite".
+
+unit_tests:
+  - name: newest_filing_names_the_issuer
+    model: dim_issuer
+    given:
+      - input: ref('stg_form_d__submissions')
+        rows:
+          - {accession_number: "1", filing_date: 2025-03-01}
+          - {accession_number: "2", filing_date: 2025-01-01}
+          - {accession_number: "3", filing_date: 2025-03-01}
+      - input: ref('stg_form_d__issuers')
+        rows:
+          - {accession_number: "1", issuer_sequence: 101, cik: a, entity_name: Same day lower number}
+          - {accession_number: "2", issuer_sequence: 101, cik: a, entity_name: Older}
+          - {accession_number: "3", issuer_sequence: 102, cik: a, entity_name: Newest}
+          - {accession_number: "2", issuer_sequence: 102, cik: b, entity_name: Only a second issuer}
+    expect:
+      rows:
+        - {cik: a, entity_name: Newest, newest_accession_number: "3"}
+        - {cik: b, entity_name: Only a second issuer, newest_accession_number: "2"}

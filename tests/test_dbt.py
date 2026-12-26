@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -29,17 +28,18 @@ OFFERING = {"ISAMENDMENT": "false", "PREVIOUSACCESSIONNUMBER": "",
             "TOTALOFFERINGAMOUNT": "Indefinite", "TOTALAMOUNTSOLD": "100",
             "TOTALREMAINING": "Indefinite", "HASNONACCREDITEDINVESTORS": "false",
             "TOTALNUMBERALREADYINVESTED": "1"}
-# One new notice with two issuers, then an amendment that restates the amount sold.
+# One new notice with two issuers. A later amendment restates the amount sold under a new name.
 BRONZE = {
     "formdsubmission": [
         SUBMISSION | {"ACCESSIONNUMBER": NOTICE},
-        SUBMISSION | {"ACCESSIONNUMBER": AMENDMENT, "SUBMISSIONTYPE": "D/A"},
+        SUBMISSION | {"ACCESSIONNUMBER": AMENDMENT, "SUBMISSIONTYPE": "D/A",
+                      "FILING_DATE": "03-FEB-2025"},
     ],
     "issuers": [
         ISSUER | {"ACCESSIONNUMBER": NOTICE},
         ISSUER | {"ACCESSIONNUMBER": NOTICE, "ISSUER_SEQ_KEY": "102",
-                  "IS_PRIMARYISSUER_FLAG": "NO"},
-        ISSUER | {"ACCESSIONNUMBER": AMENDMENT},
+                  "IS_PRIMARYISSUER_FLAG": "NO", "CIK": "7654321", "ENTITYNAME": "Second"},
+        ISSUER | {"ACCESSIONNUMBER": AMENDMENT, "ENTITYNAME": "Fund II"},
     ],
     "offering": [
         OFFERING | {"ACCESSIONNUMBER": NOTICE},
@@ -68,24 +68,16 @@ def warehouse(connect):
         for table in BRONZE:
             conn.execute(sql.SQL("DROP TABLE {} CASCADE").format(
                 sql.Identifier("bronze", f"form_d__{table}")))
-        for model in [*dbt.FORM_D_MODELS, "probe"]:
+        for model in dbt.FORM_D_MODELS:
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(
                 sql.Identifier("staging", model)))
+        conn.execute("DROP TABLE IF EXISTS marts.dim_issuer, marts.fct_offering")
 
 
-@pytest.fixture
-def build(tmp_path):
+def build(target):
     """Run the project like Dagster does. Return the nodes that did not pass."""
-    project, target = tmp_path / "dbt", tmp_path / "target"
-    shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns("target", "logs"))
-    # Stands in for a mart, to show that a failed test stops the models behind it.
-    (project / "models/staging/probe.sql").write_text("select * from {{ ref('stg_form_d__issuers') }}")
-    return lambda: run_dbt(project, target)
-
-
-def run_dbt(project, target):
     run = subprocess.run(
-        ["dbt", "build", "--project-dir", project, "--profiles-dir", project,
+        ["dbt", "build", "--project-dir", PROJECT, "--profiles-dir", PROJECT,
          "--target-path", target, "--log-path", target],
         env=os.environ | {"WAREHOUSE_HOST": os.environ["PUBLICATION_TEST_HOST"],
                           "WAREHOUSE_DB": "publication_test"},
@@ -103,6 +95,8 @@ def test_models_depend_on_the_postgres_load():
     for model in dbt.FORM_D_MODELS:
         asset = graph.get(dg.AssetKey(model))
         assert asset.parent_keys == {dg.AssetKey("pg_bronze_form_d")}
+    offering = graph.get(dg.AssetKey(["marts", "fct_offering"]))
+    assert offering.parent_keys == set(map(dg.AssetKey, dbt.FORM_D_MODELS))
 
 
 def test_profile_warns_about_late_periods_and_jumps():
@@ -120,8 +114,8 @@ def test_profile_warns_about_late_periods_and_jumps():
     assert dbt.unusual([], "2026-Q1") == ["no rows"]
 
 
-def test_build_passes_then_names_the_broken_rule(warehouse, build):
-    assert build() == {}
+def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
+    assert build(tmp_path) == {}
     # The fixture stops at 2025-Q1. That warns and does not fail the run.
     job = dg.define_asset_job("job", dg.AssetSelection.checks(dbt.form_d_source_periods))
     run = dg.Definitions(asset_checks=dbt.checks, jobs=[job]).resolve_job_def("job")
@@ -135,21 +129,25 @@ def test_build_passes_then_names_the_broken_rule(warehouse, build):
     assert result.metadata["null_percent"].value["2025-Q1"]["cik"] == 0
     with warehouse() as conn:
         filings = conn.execute("""
-            SELECT submission_type, total_amount_sold, cik, file_number
-            FROM staging.stg_form_d__submissions
-            JOIN staging.stg_form_d__offerings USING (accession_number)
-            JOIN staging.stg_form_d__issuers USING (accession_number)
-            WHERE is_primary_issuer ORDER BY accession_number""").fetchall()
+            SELECT submission_type, is_amendment, total_amount_sold, cik, issuer_count, file_number
+            FROM marts.fct_offering ORDER BY accession_number""").fetchall()
         assert [tuple(f.values()) for f in filings] == [
-            ("D", 100, "0001234567", "021-000001"), ("D/A", 150, "0001234567", "021-000001"),
+            ("D", False, 100, "0001234567", 2, "021-000001"),
+            ("D/A", True, 150, "0001234567", 1, "021-000001"),
+        ]
+        issuers = conn.execute(
+            "SELECT cik, entity_name FROM marts.dim_issuer ORDER BY cik").fetchall()
+        assert [tuple(i.values()) for i in issuers] == [
+            ("0001234567", "Fund II"), ("0007654321", "Second"),
         ]
         conn.execute("""UPDATE bronze.form_d__issuers SET "ISSUER_SEQ_KEY" = '101',
                         "IS_PRIMARYISSUER_FLAG" = 'YES'""")
         conn.execute("""UPDATE bronze.form_d__offering SET "TOTALAMOUNTSOLD" = 'unknown'""")
-    bad = build()
+    bad = build(tmp_path)
     assert bad["form_d_issuer_key_is_unique"] == "fail"
     assert bad["form_d_one_primary_issuer_per_filing"] == "fail"
-    assert bad["probe"] == "skipped"
+    # A failed test stops the tables behind it.
+    assert bad["dim_issuer"] == bad["fct_offering"] == "skipped"
     # Text that is not a number stops the model. The previous table stays.
     assert bad["stg_form_d__offerings"] == "error"
     assert bad["form_d_rows_match_bronze"] == "skipped"
@@ -161,4 +159,4 @@ def test_build_passes_then_names_the_broken_rule(warehouse, build):
                             SELECT min(ctid) FROM bronze.form_d__issuers
                             WHERE "ACCESSIONNUMBER" = %s)""", (NOTICE,))
         conn.execute("""UPDATE bronze.form_d__offering SET "TOTALAMOUNTSOLD" = '100'""")
-    assert build() == {}
+    assert build(tmp_path) == {}

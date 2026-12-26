@@ -16,9 +16,6 @@ flowchart LR
     bronze -->|manifest| ops
     bronze -->|Dagster load| pgb
     marts --> bi["Superset"]
-
-    classDef planned stroke-dasharray: 5 5
-    class marts planned
 ```
 
 Dagster loaded **5,119,064 Form ADV rows into 101 PostgreSQL tables** from
@@ -26,8 +23,8 @@ Dagster loaded **5,119,064 Form ADV rows into 101 PostgreSQL tables** from
 All 1,111 table-period checksums matched the published data. Repeating the loads
 downloaded no files and rewrote no rows. In a separate [synthetic correction](docs/roadmap.md#atomic-load-verification),
 the loader replaced one table-period and reused 19. The Form ADV and Form D
-jobs load new revisions into Postgres, and dbt turns Form D into typed staging tables.
-The dashed layers are planned.
+jobs load new revisions into Postgres, and dbt turns Form D into typed staging
+tables and two tested tables for BI.
 
 ## Run
 
@@ -56,16 +53,21 @@ Form D comes from sec.gov, which asks automated clients for a contact. Set
 
 Tests: `docker compose exec dagster-webserver pytest tests`
 
-## Build staging tables
+## Build staging and marts
 
-`dbt_job` builds typed Form D tables in `staging` and tests them. Run `form_d_job` first.
-The models are in [`dbt/`](dbt/models/staging). See the [staging rules](docs/architecture.md#staging-models).
+`dbt_job` builds typed Form D tables in `staging`, then `marts.dim_issuer` and
+`marts.fct_offering`, and tests them all. Run `form_d_job` first. The models are in
+[`dbt/`](dbt/models). See the [staging](docs/architecture.md#staging-models) and
+[mart](docs/architecture.md#form-d-marts) rules.
+
+Count new notices with `NOT is_amendment`. An amendment restates its offering's totals,
+so adding it counts the money twice.
 
 The dbt project is part of the image. After changing it or pulling a new version, run
 `docker compose up -d --build`.
 
 Each run also records rows, missing values and the newest quarter in the `source_periods`
-check of each table. It [warns about unusual values](docs/architecture.md#source-period-tracking)
+check of each staging table. It [warns about unusual values](docs/architecture.md#source-period-tracking)
 and never blocks a build.
 
 ## Backfill historical manifests

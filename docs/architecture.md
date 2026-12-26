@@ -41,14 +41,11 @@ flowchart LR
     raw -.-> rejects
     bronze -->|manifest| ops
     ops -->|manual schema preparation| pgb
-    bronze -->|manual Dagster load| pgb
+    bronze -->|Dagster load| pgb
     pgb --> stg --> marts --> bi
-
-    classDef planned stroke-dasharray: 5 5
-    class marts planned
 ```
 
-Dashed boxes are *planned*. Dagster records runs and Postgres records committed changes.
+Dagster records runs and Postgres records committed changes.
 dbt runs inside Dagster through `dagster-dbt`.
 
 ## Layers and contracts
@@ -72,7 +69,7 @@ dbt runs inside Dagster through `dagster-dbt`.
 | bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [source assets](#warehouse-assets) or manually. |
 | staging | `staging.stg_{source}__{entity}` | [dbt](#staging-models) | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
-| marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
+| marts | `marts.dim_*`, `marts.fct_*` | [dbt](#form-d-marts) | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
 
 ## Warehouse migrations
 
@@ -401,6 +398,32 @@ table that failed its test is already replaced, so check the run before using it
 
 In Dagster, most tests appear as asset checks. Unit tests, source tests and tests across
 several models appear as observations or only in the run log. They still fail the run.
+
+### Form D marts
+
+| Mart | Grain | Key |
+|---|---|---|
+| `dim_issuer` | One company, including those never listed as primary issuer | `cik` |
+| `fct_offering` | One filing, new notice or amendment | `accession_number` |
+
+- **Names change.** `dim_issuer` describes a company as in its newest filing. On the same day
+  the highest accession number wins. Older names stay in `stg_form_d__issuers`.
+- **One primary issuer.** `fct_offering.cik` is the primary issuer and `issuer_count` counts all
+  of them. Issuers are grouped before the join, so amounts are never repeated. A filing with no
+  primary issuer or several fails a staging test, and the marts are not rebuilt.
+- **Two dates.** `filing_date` is when the SEC received the filing. `first_sale_date` can be
+  years earlier.
+
+Which filings each measure uses:
+
+| Measure | Filings |
+|---|---|
+| New notices | `NOT is_amendment` |
+| Amendments | `is_amendment` |
+| Issuers | Distinct `cik` of the selected filings |
+| Reported amount sold | `NOT is_amendment`. An amendment restates the total of its offering. |
+
+`total_amount_sold` is the total since the offering began, not money raised in the quarter.
 
 ### Source period tracking
 
@@ -916,9 +939,10 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 (`raw_`, `bronze_`, `pg_bronze_`), group and job are per source. Add a module to `MODULES` in
 `definitions.py` to register it.
 
-## Data model (*planned*, draft)
+## Data model (draft)
 
 The core question: which private funds raise money, who advises them, and how big they are.
+[`dim_issuer` and `fct_offering`](#form-d-marts) are built. The rest is planned.
 
 | Table | Grain | From |
 |---|---|---|
@@ -959,6 +983,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Resolve lost commit replies by historical ID under lock | Recover a confirmed replay even after another load supersedes it. | Replays can be repeated automatically. See [the crash decision](#repeated-requests-after-a-worker-crash). |
 | Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
 | Compare rows from archived Parquet | Both versions are kept there already. No history tables, and no replay that would disturb the loaded data. | Comparisons must be queried in SQL or shown in the dashboard. |
+| Newest filing describes an issuer | One current name per company is enough for the dashboard. Filings keep their own text in staging. | A report needs the name a company had at the time. |
 | dbt project and its manifest baked into the image | Every container and CI build the asset graph from the same files. Imports stay fast. | Rebuilding slows model development. |
 | Fail the build on a value that cannot be converted | A silent `NULL` looks like missing data. No real filing needs an exception today. | Upstream sends invalid values that block unrelated filings. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
