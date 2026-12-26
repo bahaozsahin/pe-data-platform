@@ -1,0 +1,12 @@
+name: pe_platform
+profile: pe_platform
+version: "1.0"
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  pe_platform:
+    +meta: {dagster: {group: dbt}}
+    staging:
+      +materialized: table

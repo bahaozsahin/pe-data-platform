@@ -8,7 +8,8 @@ tested scenario. [Deep verification](architecture.md#deep-verification) finds
 changed values in loaded data and [forced repair](architecture.md#forced-repair)
 replaces them. [Recovery checks](#integrity-and-recovery-verification) complete PR 4D.
 The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now load new
-revisions into Postgres. Next, build dbt staging.
+revisions into Postgres. [Form D staging](#form-d-staging-verification) is built with dbt.
+Next, model filings and issuers.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -716,13 +717,13 @@ Amounts go up to 591 billion, so use `numeric` and not `integer`.
 
 ### Phase 3 — Build dbt staging and automated checks
 
-- [ ] Pin dbt Core, dbt-postgres and dagster-dbt. Configure credentials through the
+- [x] Pin dbt Core, dbt-postgres and dagster-dbt. Configure credentials through the
   environment and register model dependencies on the Postgres bronze assets in Dagster.
-- [ ] Declare bronze sources. Stage submissions, issuers and offerings in `staging`.
+- [x] Declare bronze sources. Stage submissions, issuers and offerings in `staging`.
   Document each model's grain, column types and rules for missing or invalid values.
-- [ ] Add dbt unit tests for leading zeros, whitespace, dates, numeric conversions and
+- [x] Add dbt unit tests for leading zeros, whitespace, dates, numeric conversions and
   indefinite amounts. Distinguish a reported zero from an unknown or invalid value.
-- [ ] Add dbt data tests for required fields, valid codes and key uniqueness. Test issuers
+- [x] Add dbt data tests for required fields, valid codes and key uniqueness. Test issuers
   on the **combination** of accession and issuer sequence. Reconcile rows by source period.
 - [ ] Run the [test plan](#data-quality-and-testing) in CI and through Dagster. Demonstrate
   that a blocking test failure identifies the model and skips dependent models.
@@ -736,6 +737,21 @@ Amounts go up to 591 billion, so use `numeric` and not `integer`.
 
 **Done when** a clean fixture build and a real quarter both pass `dbt build`. A deliberately
 invalid fixture must fail the intended test and pass again after correction.
+
+#### Form D staging verification
+
+`dbt_job` built the three models from the seven real quarters in an isolated stack.
+The dbt part took about 2 s and the whole job 15 s.
+
+- 104,845 submissions, 106,313 issuers and 104,845 offerings match bronze row for row.
+  Sums of offered, sold and remaining amounts match independent SQL over the raw text.
+- All 31 other steps passed. The unusual-value test warned about two known filings: a
+  malformed previous accession number and one that sold more than it offered.
+- Changing one real issuer's primary flag failed `form_d_one_primary_issuer_per_filing`
+  and the run. Restoring it passed again. [The fixture test](../tests/test_dbt.py) repeats
+  this in CI with a new notice, its amendment and a second issuer.
+- Skipping a dependent **model** cannot be shown until the first mart exists.
+- The daily schedule was not run.
 
 ### Phase 4 — Model filings and issuers
 

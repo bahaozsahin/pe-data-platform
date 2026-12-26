@@ -16,6 +16,7 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - run: ruff check
+      - run: WAREHOUSE_PASSWORD=unused dbt parse --project-dir dbt --profiles-dir dbt
       - name: Run tests with a disposable publication database
         run: |
           export WAREHOUSE_PASSWORD=$(openssl rand -hex 24)

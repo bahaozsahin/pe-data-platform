@@ -45,11 +45,11 @@ flowchart LR
     pgb --> stg --> marts --> bi
 
     classDef planned stroke-dasharray: 5 5
-    class stg,marts planned
+    class marts planned
 ```
 
 Dashed boxes are *planned*. Dagster records runs and Postgres records committed changes.
-dbt runs inside Dagster through `dagster-dbt` (*planned*).
+dbt runs inside Dagster through `dagster-dbt`.
 
 ## Layers and contracts
 
@@ -70,7 +70,7 @@ dbt runs inside Dagster through `dagster-dbt` (*planned*).
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
 | bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [source assets](#warehouse-assets) or manually. |
-| staging *planned* | `staging.stg_{source}__{entity}` | dbt | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
+| staging | `staging.stg_{source}__{entity}` | [dbt](#staging-models) | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts *planned* | `marts.dim_*`, `marts.fct_*` | dbt | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
 
@@ -127,7 +127,7 @@ Use a forward migration for corrections. Downgrading would discard audit history
 
 The [audit migration](../db/migrations/20261220200506_warehouse_revision_audit.sql)
 creates the `bronze` and `staging` schemas. The schema job creates bronze tables
-from published manifests. Staging tables are still planned. The
+from published manifests. dbt creates the staging tables. The
 `warehouse` role owns both schemas. BI access remains limited to `marts`.
 
 **Archive identity.** The normalized version still determines the raw path. Store
@@ -377,6 +377,30 @@ downloaded files and elapsed time. Per-period figures are in the run log.
 
 Periods without published manifests are not pending. Run the
 [manifest backfill](#historical-manifest-backfill) for archives converted before manifests existed.
+
+### Staging models
+
+`dbt_job` runs `dbt build` on the project in [`dbt/`](../dbt). Each model is a table,
+rebuilt in full and swapped in when it is complete.
+
+| Model | Grain | Key |
+|---|---|---|
+| `stg_form_d__submissions` | One filing, new notice or amendment | `accession_number` |
+| `stg_form_d__issuers` | One issuer of a filing | `accession_number`, `issuer_sequence` |
+| `stg_form_d__offerings` | One filing with its reported amounts | `accession_number` |
+
+- Trim text and turn blanks into `NULL`. Keep every row and its source period, file and version.
+- Left-pad CIKs to 10 digits.
+- Store an `Indefinite` amount as `NULL` with `is_offering_amount_indefinite`. A zero stays zero.
+- Any other text in a number or date column fails the model. The previous table stays in place.
+- Leave out free-text explanations, street addresses, phone numbers and fee columns until a mart needs them.
+
+A failed test fails the run and stops the models that depend on the failed one. The
+table that failed its test is already replaced, so check the run before using it.
+[Unusual values](../dbt/tests/form_d_unusual_values.sql) only warn.
+
+In Dagster, most tests appear as asset checks. Unit tests, source tests and tests across
+several models appear as observations or only in the run log. They still fail the run.
 
 ### Parquet input preparation
 
@@ -851,7 +875,7 @@ An incompatible or missing checksum cannot establish that source data changed.
 |---|---|---|---|
 | `form_adv` | `raw_form_adv` → `bronze_form_adv` → [`pg_bronze_form_adv`](#warehouse-assets) | `form_adv_job` | daily 06:00, off by default |
 | `form_d` | `raw_form_d` → `bronze_form_d` → [`pg_bronze_form_d`](#warehouse-assets) | `form_d_job` | daily 06:30, off by default |
-| `dbt` *planned* | one asset per dbt model, depending on the `pg_bronze_*` assets | one transform job | after ingestion |
+| `dbt` | one asset per [dbt model](#staging-models), depending on the `pg_bronze_*` assets | `dbt_job` | daily 07:00, off by default |
 | `entity_resolution` *planned* | Splink clusters from staging | part of the transform job | after staging |
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
@@ -859,7 +883,7 @@ Daily checks are cheap: discovery downloads only revisions not yet in `ops.inges
 **Code layout.** `src/pe_platform/definitions.py` only collects. Each source or layer is a module in
 `src/pe_platform/assets/` that exposes `assets` and, when it has one, `job` and `schedule`:
 `form_adv.py`, `form_d.py` (raw → bronze → `pg_bronze_*` per source), `common.py` (steps shared by
-file sources), and later `dbt.py` and `entity_resolution.py`. Layer is part of the asset name
+file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the asset name
 (`raw_`, `bronze_`, `pg_bronze_`), group and job are per source. Add a module to `MODULES` in
 `definitions.py` to register it.
 
@@ -905,6 +929,8 @@ Grains and keys are confirmed against real data when each staging model is built
 | Share the schema lock and serialize warehouse writers by source and period | Replan against committed history without delaying lake publication or holding locks during downloads. | A consumer requires freshness through commit or concurrent loads starve DDL. |
 | Resolve lost commit replies by historical ID under lock | Recover a confirmed replay even after another load supersedes it. | Replays can be repeated automatically. See [the crash decision](#repeated-requests-after-a-worker-crash). |
 | Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
+| dbt project and its manifest baked into the image | Every container and CI build the asset graph from the same files. Imports stay fast. | Rebuilding slows model development. |
+| Fail the build on a value that cannot be converted | A silent `NULL` looks like missing data. No real filing needs an exception today. | Upstream sends invalid values that block unrelated filings. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |
