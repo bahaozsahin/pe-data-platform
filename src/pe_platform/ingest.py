@@ -1,4 +1,5 @@
 """Upstream -> raw zone (immutable archives) -> bronze zone (Parquet, all columns as text)."""
+import codecs
 import csv
 import hashlib
 import io
@@ -19,6 +20,9 @@ from pe_platform.sources import RemoteFile
 MAX_REJECT_RATE = 0.01
 REJECT_FLOOR = 20
 csv.field_size_limit(100_000_000)
+# Every ADV row starts with a seven-digit filing ID. One inside a value means that an
+# unclosed quote swallowed the rows after it.
+SWALLOWED_ROW = re.compile(r'\n"?\d{7,8}"?,')
 
 
 def _transient(err: BaseException) -> bool:
@@ -105,13 +109,20 @@ def form_d_table_name(member: str) -> str | None:
     return path.stem.lower() if path.suffix.lower() == ".tsv" else None
 
 
+def _decode_bad_bytes(err: UnicodeDecodeError) -> tuple[str, int]:
+    bad = err.object[err.start:err.end]
+    try:
+        return bad.decode("cp1252"), err.end
+    except UnicodeDecodeError:
+        return bad.decode("latin-1"), err.end  # never fails
+
+
+codecs.register_error("cp1252_bytes", _decode_bad_bytes)
+
+
 def decode(data: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")  # never fails
+    """Read UTF-8. Only the bytes that are not UTF-8 are read as cp1252."""
+    return data.decode("utf-8-sig", "cp1252_bytes")
 
 
 def parse_table(data: bytes, delimiter: str) -> tuple[pa.Table, list[list[str]]]:
@@ -121,7 +132,11 @@ def parse_table(data: bytes, delimiter: str) -> tuple[pa.Table, list[list[str]]]
     if len(set(header)) != len(header):
         raise ValueError(f"Duplicate column names: {header}")
     good, rejects = [], []
+    line = reader.line_num
     for row in reader:
+        if reader.line_num > line + 1 and any(map(SWALLOWED_ROW.search, row)):
+            raise ValueError(f"Unclosed quote swallowed rows in lines {line + 1}-{reader.line_num}")
+        line = reader.line_num
         if row:
             (good if len(row) == len(header) else rejects).append(row)
     columns = list(zip(*good)) if good else [()] * len(header)

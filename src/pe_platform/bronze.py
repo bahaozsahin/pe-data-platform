@@ -29,6 +29,23 @@ def _members(archive, table_name):
     return members
 
 
+def _redecode(text):
+    """v1.0 read a whole file as cp1252 if one byte was not UTF-8. Get the bytes back and reread."""
+    if text is None or text.isascii():
+        return text
+    try:
+        return ingest.decode(text.encode("cp1252"))
+    except UnicodeEncodeError:
+        return ingest.decode(text.encode("latin-1", "replace"))
+
+
+def _same_content(old, sha256):
+    if manifest.content_sha256(old) == sha256:
+        return True
+    columns = [pa.array(map(_redecode, col.to_pylist()), pa.string()) for col in old.columns]
+    return manifest.content_sha256(pa.table(columns, names=old.column_names)) == sha256
+
+
 def _check_legacy(client, bucket, record, entry):
     """A period-only key can belong to a different delivery or have no rows to identify it."""
     part = f"{record['source']}/{entry['table_name']}/period={record['period']}"
@@ -55,7 +72,7 @@ def _check_legacy(client, bucket, record, entry):
         return "other revision"
     if (old.column_names != entry["column_names"] + ["_source_file", "_source_version"]
             or old.num_rows != entry["row_count"]
-            or manifest.content_sha256(old) != entry["content_sha256"]):
+            or not _same_content(old, entry["content_sha256"])):
         raise ValueError(f"Legacy schema or accepted content differs: {key}")
     return None
 

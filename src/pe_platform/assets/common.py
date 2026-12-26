@@ -42,28 +42,46 @@ class BronzePeriodConfig(dg.Config):
 
 
 def download_new(context, source, files, headers) -> dg.MaterializeResult:
+    """One failed file stops no other. The job's last step reports it and fails the run."""
     new = ingest.pending_downloads(files, storage.known_versions(source))
+    failed = {}
     for remote in new:
         context.log.info("Downloading %s (%s)", remote.name, remote.version)
-        ingest.download(remote, headers, context.run.run_id)
-    return dg.MaterializeResult(metadata={"available": len(files), "downloaded": len(new)})
+        try:
+            ingest.download(remote, headers, context.run.run_id)
+        except Exception as exc:
+            context.log.exception("Download failed: %s (%s)", remote.name, remote.version)
+            failed[f"{remote.name} ({remote.version})"] = type(exc).__name__
+    return dg.MaterializeResult(metadata={
+        "available": len(files), "downloaded": len(new) - len(failed), "failed": failed,
+    })
 
 
 def load_bronze(context, source) -> dg.MaterializeResult:
+    """One failed archive stops no other. The job's last step reports it and fails the run."""
     table_name, delimiter = BRONZE_FORMATS[source]
     totals = {
         "files": 0, "tables": 0, "rows": 0, "rejected_rows": 0,
         "parquet_bytes": 0, "checksum_seconds": 0.0, "skipped_revisions": 0,
     }
+    failures = []
     for record in storage.pending_bronze(source):
-        stats = bronze.publish(record, table_name, delimiter, context.run.run_id)
+        try:
+            stats = bronze.publish(record, table_name, delimiter, context.run.run_id)
+        except Exception as exc:
+            context.log.exception("Failed %s (%s)", record["file_name"], record["version"])
+            failures.append((record, type(exc).__name__))
+            continue
         if stats is None:
             totals["skipped_revisions"] += 1
             continue
         context.log.info("Published %s (%s): %s", record["file_name"], record["version"], stats)
         for key, value in stats.items():
             totals[key] += value
-    return dg.MaterializeResult(metadata=totals)
+    # A broken version no longer matters once a newer one of its period is published.
+    failed = {f"{record['file_name']} ({record['version']})": error
+              for record, error in failures if not storage.superseded(record)}
+    return dg.MaterializeResult(metadata={**totals, "failed": failed})
 
 
 def load_error(exc: Exception) -> str:
@@ -74,6 +92,17 @@ def load_error(exc: Exception) -> str:
     elif isinstance(exc, (PlanningError, Busy)):
         detail += f" ({exc})"  # Our own messages, metadata only.
     return detail
+
+
+def _failed_files(context) -> dict[str, str]:
+    """Files that the download and bronze steps of this run could not process."""
+    failed = {}
+    for entry in context.instance.all_logs(
+        context.run.run_id, of_type=dg.DagsterEventType.ASSET_MATERIALIZATION
+    ):
+        value = entry.asset_materialization.metadata.get("failed")
+        failed.update(value.value if value else {})
+    return failed
 
 
 def load_warehouse(context, source) -> dg.MaterializeResult:
@@ -98,6 +127,11 @@ def load_warehouse(context, source) -> dg.MaterializeResult:
         for key, value in stats.items():
             totals[key] += value
     metadata = {**totals, "periods_loaded": len(load_ids), "load_ids": load_ids}
+    problems = []
     if failures:
-        raise dg.Failure(f"Failed {source} periods: {failures}", metadata=metadata)
+        problems.append(f"Failed {source} periods: {failures}")
+    if files := _failed_files(context):
+        problems.append(f"Failed {source} files: {files}. See the logs of the earlier steps")
+    if problems:
+        raise dg.Failure(". ".join(problems), metadata=metadata)
     return dg.MaterializeResult(metadata=metadata)

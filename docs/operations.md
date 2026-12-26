@@ -8,7 +8,7 @@ Commands for running, checking and repairing the pipeline. Start with the
 |---|---|
 | Change dbt models or the dashboard | [dbt](#change-dbt-models), [dashboard](#change-the-dashboard) |
 | Change the warehouse schema | [Migrations](#warehouse-migrations) |
-| Preview, load or replay a period | [Schemas](#prepare-postgresql-bronze-schemas), [preview](#preview-a-bronze-load), [load](#load-a-bronze-period) |
+| Preview, load or replay a period | [Preview](#preview-a-bronze-load), [load](#load-a-bronze-period) |
 | See what changed | [Revisions](#audit-revisions), [schema](#audit-bronze-schema-changes), [loads](#audit-warehouse-loads), [filings](#compare-two-versions-of-a-quarter) |
 | Recover | [After a crash](#check-a-load-after-a-crash), [verify and repair](#verify-loaded-data) |
 | Upgrade an old installation | [Backfill](#backfill-historical-manifests) |
@@ -69,17 +69,18 @@ created by the original initialization script and preserves ingestion history.
 
 For an existing installation, let active jobs finish and run these commands from the
 repository root. Stopping Dagster first prevents running services from using a schema
-while it changes.
+while it changes. `--build` is needed because an older image lacks newer packages.
 
 ```sh
 docker compose stop dagster-daemon dagster-webserver
-docker compose up -d
+docker compose up -d --build
 docker compose run --rm migrate status
 ```
 
 If a migration fails, inspect `docker compose logs migrate`. Fix the cause and rerun
 `docker compose up -d`. Each migration uses its own transaction. Earlier successful
 migrations remain applied. Keep the volumes intact.
+Then [backfill](#backfill-historical-manifests) if the database had no `ops.schema_migrations` table before.
 
 To change the warehouse schema, generate a file and edit its SQL in
 [`db/migrations/`](../db/migrations/). Use the `warehouse` role's permissions and qualify
@@ -98,50 +99,6 @@ each version ran and which database role applied it, query the migration ledger.
 docker compose exec -T postgres psql -U warehouse -d warehouse \
   -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
 ```
-
-## Prepare PostgreSQL bronze schemas
-
-After publishing a delivery, open `warehouse_schema_prepare_job` in Dagster's
-Launchpad. Preview one period with the following configuration. The job defaults
-to `dry_run: true`. Form D uses `form_d` and a quarter such as `2026-Q1`.
-
-```yaml
-ops:
-  prepare_bronze_schema:
-    config:
-      source: form_adv
-      period: "2026-01"
-      dry_run: true
-```
-
-For the CLI, save the configuration as `schema.yaml` and run this from a shell
-with input redirection. In PowerShell, pipe `Get-Content -Raw schema.yaml` into
-the same command and omit `< schema.yaml`.
-
-```sh
-docker compose exec -T dagster-webserver dagster job execute -m pe_platform.definitions -j warehouse_schema_prepare_job -c /dev/stdin < schema.yaml
-```
-
-In Dagster **Runs**, open the run and review the `STEP_OUTPUT` event for the
-filename, version and planned counts. Use the
-[full preview](#preview-a-bronze-load) to inspect individual changes. A blocked
-preview fails with drift details. To apply the exact revision you reviewed, set
-`dry_run: false` and add both fields under `config`, replacing these placeholders.
-
-```yaml
-      file_name: "<file_name>"
-      version: "<version>"
-```
-
-Omit both fields to select the latest publication at launch. A newer revision
-can arrive between preview and apply. Explicit selection also supports older
-deliveries and preserves later columns.
-
-Apply returns `prepared` or `noop`. Both mean the schema is ready. Neither loads
-rows. Check the run's audit IDs, retries and elapsed time in the step output.
-If preparation fails, [inspect the ledger](#audit-bronze-schema-changes) by
-`dagster_run_id` and resolve any drift or contention before rerunning the same
-revision. Each completed table stays committed.
 
 ## Audit bronze schema changes
 

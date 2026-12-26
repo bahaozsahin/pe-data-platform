@@ -53,7 +53,7 @@ dbt runs inside Dagster through `dagster-dbt`.
 | Layer | Where | Written by | Contract |
 |---|---|---|---|
 | raw | `raw/{source}/period={p}/version={v}/{file}` | `raw_form_*` assets | Byte-exact upstream zip. Never overwritten or deleted. One object per revision. |
-| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. |
+| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. Bytes that are not UTF-8 are read as cp1252. |
 | rejects | `rejects/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
 | ops | `ops.ingestion_file` | Raw and bronze assets, backfill | One row per (source, file, version). Backfill sets only the manifest table count. |
 | ops | `ops.bronze_table` | Bronze assets and backfill | One manifest entry per published archive revision and logical table. |
@@ -66,7 +66,7 @@ dbt runs inside Dagster through `dagster-dbt`.
 | ops | `ops.revision_table_changes` | view | Per-table evidence for consecutive downloads, or an explicit gap when comparison is unavailable. |
 | ops | `ops.schema_migrations` | dbmate | One row per applied warehouse migration with version, application time and database role. |
 | ops | `ops.warehouse_schema_change` | [Schema executor](#bronze-schema-execution) | One committed table, column or index creation per managed object, linked to the manifest that required it. |
-| bronze (Postgres) | `bronze.{source}__{table}` | [Schema job](#manual-schema-preparation) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [source assets](#warehouse-assets) or manually. |
+| bronze (Postgres) | `bronze.{source}__{table}` | [Schema manager](#schema-locking-and-recovery) and [period writer](#selective-period-writes) | Nullable text headers, required text lineage and a period index. Loaded by the [source assets](#warehouse-assets) or manually. |
 | staging | `staging.stg_{source}__{entity}` | [dbt](#staging-models) | One model per bronze table worth using. Typed, renamed to snake_case, trimmed, blank strings to `NULL`. No joins across sources. |
 | intermediate *planned* | `staging.int_{name}` | dbt | Joins and dedup needed by more than one mart. Only when reused. |
 | marts | `marts.dim_*`, `marts.fct_*` | [dbt](#form-d-marts) | Star schema for BI. Readable by role `bi_reader`. Every table has a documented grain and a tested key. |
@@ -314,32 +314,10 @@ Read committed event IDs, change counts and DDL duration from the ledger across
 all attempts. Report attempts, lock conflicts, scheduled backoff, recovered commits
 and elapsed time separately.
 
-### Manual schema preparation
-
-The unscheduled [Dagster job](../src/pe_platform/assets/schema_prepare.py)
-`warehouse_schema_prepare_job` runs one operation, `prepare_bronze_schema`. Require
-one source and period, monthly for ADV and quarterly for Form D. Select a published
-revision by filename and version together or resolve the latest at launch.
-[Preview and apply](operations.md#prepare-postgresql-bronze-schemas) are separate
-runs. Pin both fields to apply the revision observed in a preview.
-
-The default preview calls the read-only planner. A blocked schema fails the step
-with issue metadata. Apply passes the Dagster run ID to the manager exactly once.
-The manager owns the retry budget. Output metadata distinguishes proposed counts
-from committed events, elapsed time, contention and recovery. Failures retain
-the run ID for audit investigation. The job has no schedule, sensor, lake access
-or row-loading side effects.
-
-The [isolated ADV deployment](roadmap.md#adv-schema-deployment) verified 101
-table transactions and 202 linked events. Manager time was 746 ms for initial
-preparation and a median of 61 ms per month on the 11-month second pass, which
-required no DDL. A schema `noop` can coexist with an `initial` data load.
-
 ### Manual bronze loading
 
 The unscheduled [warehouse job](../src/pe_platform/assets/warehouse_load.py)
 exposes `warehouse_bronze_load_job` with one op, `load_bronze_period`.
-Both manual jobs share [period and replay validation](../src/pe_platform/assets/common.py).
 Require a source and valid period. Omit both archive fields for latest or
 supply both for replay. Set `repair` for a [forced repair](#forced-repair) instead. The [default preview](operations.md#load-a-bronze-period)
 reads metadata only. A blocked schema fails the preview.
@@ -703,90 +681,11 @@ Revisit this before anything automatic can repeat a replay, such as run retries,
 a schedule or another service. Start with Dagster's root run ID, which re-executions
 share, and check it under the period lock before writing.
 
-### Verifying benchmark baselines
+### Load strategy
 
-The [benchmark CLI](../scripts/benchmarks/README.md) separates preparation
-from verification. Verification refuses missing objects and buckets. Hold
-the fixture, shared schema and exclusive period locks across the pending plan
-and the repeatable-read evidence snapshot. Use read-only database transactions.
-Check publication history and lake bytes, then compare physical counts,
-lineage, declared columns, indexes, audit actions and original suppliers
-with the scenario. Recompute accepted content checksums one table at a time.
-
-Write a versioned report with normalized dataset, lake, schema, physical,
-audit and pending workload sections. Hash each section and the ordered
-digest map. Replace generated load IDs with logical step numbers and keep
-event order. Local IDs, timings, settings and storage statistics remain
-outside logical digests. Publish the complete report to a new path.
-
-[Compare two reports](../scripts/benchmarks/README.md#compare-two-baselines)
-offline before admitting a pair. Recompute every digest first. Report logical
-equivalence separately from performance comparability, which requires equal
-settings, relation sizes and statistics availability. Compare sizes exactly,
-since vacuum changes both size and later timings. Require separate projects,
-because a workload consumes its baseline.
-
-### Measuring warehouse writes
-
-The [observer](../scripts/benchmarks/README.md) uses read-only connections independent of the
-writer. A lightweight query measures availability. For consistency checks,
-one statement per sample compares counts and physical suppliers across selected
-tables against allowed snapshots. Include the original supplier on reuse and
-check the final state after commit or rollback. Report latency percentiles with
-sample counts, gaps, timeouts, errors and optional lock observations. Short
-waits can fall between samples.
-
-PR 4E.2a adds optional `--confirmations` paired with `--states`. Each sample
-checks physical rows, selected table audits, original suppliers and period-wide
-audit totals against the confirmed archive in one snapshot. A missing table
-and a confirmed empty table are distinct. Pin the old load ID to distinguish
-same-archive replays. See the [joint checks](roadmap.md#atomic-load-verification).
-
-The [benchmark tools](../scripts/benchmarks/README.md) generate local synthetic
-archives one table at a time. A fixed seed, format version and table sizes define
-the baseline. Each scenario describes its own expected actions, writes and
-one-based supplier steps independently of the planner. Compare logical manifests
-and ordered columns across runs. `dataset.json` is written last alongside
-revision-specific Parquet and rejects.
-
-PR 4E.2b.2a publishes one revision at a time in a dedicated Compose project
-with separate database and lake volumes. The target must match the cluster
-name and bucket. Serialize fixture publishers, verify existing history and
-object bytes, and reject unrelated or partially registered data. A matching
-repeat is a no-op. Preserve interrupted environments for inspection.
-
-Regenerate the scenario and check the local index and files before upload.
-Build reproducible UTF-8 CSV ZIPs with fixed member timestamps and record
-their actual sizes and digests. Bare empty fields represent NULL and quoted
-empty fields represent empty text. The SEC parser conflates them, so upload
-validated Parquet and rejects directly. Commit ingestion and manifest rows
-together after uploading the objects. For corrections, load A before publishing
-B. [Baseline preparation](roadmap.md#benchmark-baseline-preparation) holds the
-fixture lock across the sequence. Resume only from a valid prefix of the
-scenario. Check publication order, registered objects, committed actions,
-original suppliers, physical counts and lineage before advancing. Use the
-production load manager for prerequisites and compare the pending plan to
-the generator's expected actions and write counts.
-
-Leave the last workload pending. Initial loads start without bronze tables.
-Unchanged reruns start with A loaded. Corrections and reissues start with A
-loaded and B published, including any outstanding column addition. Replay
-starts with B loaded and A requested explicitly. A prepared report still
-requires [independent verification](#verifying-benchmark-baselines) before
-[offline comparison](../scripts/benchmarks/README.md#compare-two-baselines).
-
-[Compare strategies](../scripts/benchmarks/README.md#compare-load-strategies)
-through the same load manager by changing only the plan. The full strategy
-replaces tables the planner would reuse or skip. Keep it in the benchmark tools.
-Start every run from a file copy of the verified baseline database, with
-autovacuum off and a checkpoint first. Check rows, checksums, history and reader
-snapshots after each run. Keep selective loading as the only production
-strategy, based on the [measured results](roadmap.md#load-strategy-comparison).
-
-Measure cluster WAL growth with `pg_wal_lsn_diff` between WAL insertion positions
-around the workload. Background activity can contribute bytes and rolled-back
-writes still generate WAL. Record an idle window separately. See the
-[isolated measurements](roadmap.md#selective-writes-and-reader-visibility).
+Selective loading is the only production strategy, based on the
+[measured results](roadmap.md#load-strategy-comparison). The tools that compared it with full
+replacement were removed after v1.0. They remain in the [v1.0.0 tag](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/scripts/benchmarks/README.md).
 
 ### Comparing revisions
 
@@ -904,7 +803,8 @@ Retrying skips committed revisions without lake access.
 Verify the archived ZIP, then apply the live parser, reject gate and checksum rules.
 Compare accepted and rejected totals separately against the original conversion.
 For legacy Parquet with matching file and version on every row, require identical
-ordered headers, row count and accepted content checksum. Conflicting evidence blocks
+ordered headers, row count and accepted content checksum. v1.0 garbled accents in files that mix
+UTF-8 and cp1252, so reread such text before comparing. Conflicting evidence blocks
 publication. Missing, empty, unattributed or other-revision files cannot corroborate
 the reconstructed values. Record these tables in the Dagster log. Legacy reject
 JSON lacks revision lineage, so only its original recorded total can be reconciled.
@@ -950,6 +850,15 @@ An incompatible or missing checksum cannot establish that source data changed.
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
 
+**Failures.** One bad file must not hold back the others. The download and bronze steps log it,
+continue, and list it as `failed` in their metadata. The last step of the job loads what it can,
+then fails the run and names every failed file. Each run tries the file again. A broken version
+stops failing the run once a newer one of its period is published.
+
+**Interrupted runs.** At most two runs execute at once. Dagster cannot tell that a crash killed a
+run, so [`dagster.yaml`](../docker/dagster/dagster.yaml) ends any run after three hours to free its
+slot.
+
 **Code layout.** `src/pe_platform/definitions.py` only collects. Each source or layer is a module in
 `src/pe_platform/assets/` that exposes `assets` and, when it has one, `job` and `schedule`:
 `form_adv.py`, `form_d.py` (raw → bronze → `pg_bronze_*` per source), `common.py` (steps shared by
@@ -977,7 +886,8 @@ Grains and keys are confirmed against real data when each staging model is built
 ## Data quality
 
 - **Ingestion:** archive size checked against the catalogue, zip integrity tested, reject gate
-  (fails above 1% malformed with more than 20 rows, or at 50%).
+  (fails above 1% malformed with more than 20 rows, or at 50%). An ADV value that contains the
+  start of another filing's row also fails the file, because an unclosed quote swallowed that row.
 - **Load:** row counts in `bronze.*` per period must equal `ops.ingestion_file.bronze_rows`.
 - **dbt:** `unique` and `not_null` on every key, `relationships` on every foreign key,
   `accepted_values` on coded fields.
