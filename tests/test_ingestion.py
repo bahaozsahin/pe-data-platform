@@ -88,6 +88,21 @@ def test_parse_keeps_text_and_separates_bad_rows():
     assert rejects == [["2"]]
 
 
+def test_form_d_tsv_keeps_padding_blanks_and_quotes():
+    """Shapes seen in the real 2025-2026 archives. Staging cleans them, bronze must not."""
+    data = (
+        b"FILE_NUM\tFILING_DATE\tTOTALOFFERINGAMOUNT\tTOTALAMOUNTSOLD\tENTITYNAME\n"
+        b'021-000001               \t02-JAN-2025\tIndefinite\t0\t"A" Fund\n'
+        b'021-00002-1A             \t03-JAN-2025\t500\t\t"Unclosed\n'
+    )
+    table, rejects = ingest.parse_table(data, "\t")
+    assert rejects == []
+    assert [list(row.values()) for row in table.to_pylist()] == [
+        ["021-000001               ", "02-JAN-2025", "Indefinite", "0", '"A" Fund'],
+        ["021-00002-1A             ", "03-JAN-2025", "500", "", '"Unclosed'],
+    ]
+
+
 def test_parse_header_only():
     table, _ = ingest.parse_table(b"a,b\r\n", ",")
     assert table.num_rows == 0 and table.column_names == ["a", "b"]

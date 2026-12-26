@@ -30,10 +30,11 @@ def metadata(run):
     return {key: value.value for key, value in event.metadata.items()}
 
 
-def test_job_loads_postgres_after_bronze():
-    graph = defs.resolve_job_def("form_adv_job").asset_layer.asset_graph
-    asset = graph.get(dg.AssetKey("pg_bronze_form_adv"))
-    assert asset.parent_keys == {dg.AssetKey("bronze_form_adv")}
+@pytest.mark.parametrize("source", ["form_adv", "form_d"])
+def test_job_loads_postgres_after_bronze(source):
+    graph = defs.resolve_job_def(f"{source}_job").asset_layer.asset_graph
+    asset = graph.get(dg.AssetKey(f"pg_bronze_{source}"))
+    assert asset.parent_keys == {dg.AssetKey(f"bronze_{source}")}
 
 
 def test_loads_only_new_revisions_and_keeps_deliberate_replays(delivery, monkeypatch):
