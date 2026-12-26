@@ -402,6 +402,20 @@ table that failed its test is already replaced, so check the run before using it
 In Dagster, most tests appear as asset checks. Unit tests, source tests and tests across
 several models appear as observations or only in the run log. They still fail the run.
 
+### Source period tracking
+
+After `dbt_models`, the `source_periods` check records rows per quarter and the share of
+nulls per column for the two newest quarters. It warns when:
+
+| Check | Limit | Seen in 2025-Q1 to 2026-Q3 |
+|---|---|---|
+| Null share against the quarter before | 10 points | At most 5.6 points |
+| Rows against the quarter before | 25% | At most 11% |
+| Newest quarter missing | 30 days after it ends | Published after 2 to 8 days. 2025-Q3 carries a later date, 48 days. |
+
+Only the newest quarter is judged, so a known jump stops warning once the next quarter
+arrives. A warning never fails the run. Earlier results stay in the check's history in Dagster.
+
 ### Parquet input preparation
 
 The [input reader](../src/pe_platform/warehouse/inputs.py) takes a load plan and
@@ -774,6 +788,21 @@ committed table count and accepted and rejected totals. The loader must stop on
 `unavailable` and reload `incomparable` tables. If Postgres skipped B between A and C,
 history compares B to C while the loader compares A to C. This also supports reverse replays.
 
+### Comparing rows
+
+`python -m pe_platform.warehouse.compare` explains a changed table row by row. It takes the
+revision pair from `ops.revision_table_changes`, reads both archived Parquet files, verifies
+their checksums and matches rows by key. It writes nothing, needs no earlier load and does
+not touch the warehouse tables.
+
+- Covers the three staged Form D tables, whose keys were checked on real data. Other changed
+  tables, and added or removed ones, are listed under `not_compared`.
+- Reports upstream names and text, before any cleaning.
+- A correction changes a row under the same accession number. An amendment is a new filing
+  with its own number, so it appears as an inserted key and never as a change.
+- Gives no reason for a change, because the SEC publishes none.
+- Stops if a key is not unique or a checksum differs.
+
 ## Table manifests
 
 The [manifest migration](../db/migrations/20261221093219_bronze_table_manifest.sql) keys
@@ -929,6 +958,7 @@ Grains and keys are confirmed against real data when each staging model is built
 | Share the schema lock and serialize warehouse writers by source and period | Replan against committed history without delaying lake publication or holding locks during downloads. | A consumer requires freshness through commit or concurrent loads starve DDL. |
 | Resolve lost commit replies by historical ID under lock | Recover a confirmed replay even after another load supersedes it. | Replays can be repeated automatically. See [the crash decision](#repeated-requests-after-a-worker-crash). |
 | Manual schema job with preview by default | Operators can inspect a delivery before preparing it. Only the future loader will report data materializations. | Automated preparation becomes necessary as part of the warehouse assets. |
+| Compare rows from archived Parquet | Both versions are kept there already. No history tables, and no replay that would disturb the loaded data. | Comparisons must be queried in SQL or shown in the dashboard. |
 | dbt project and its manifest baked into the image | Every container and CI build the asset graph from the same files. Imports stay fast. | Rebuilding slows model development. |
 | Fail the build on a value that cannot be converted | A silent `NULL` looks like missing data. No real filing needs an exception today. | Upstream sends invalid values that block unrelated filings. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Same as above. |

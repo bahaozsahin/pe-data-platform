@@ -9,6 +9,17 @@ from dagster_dbt import (
     DbtProject,
     dbt_assets,
 )
+from psycopg import sql
+from psycopg.rows import tuple_row
+
+from pe_platform import storage
+
+# Between the seven quarters of 2025-Q1 to 2026-Q3, null rates moved by at most 5.6 points
+# and row counts by 11%. The SEC usually published within 8 days of the quarter's end.
+MAX_NULL_CHANGE = 10  # percentage points
+MAX_ROW_CHANGE = 25  # percent
+PUBLISHED_WITHIN_DAYS = 30
+FORM_D_MODELS = [f"stg_form_d__{name}" for name in ("submissions", "issuers", "offerings")]
 
 # `dbt parse` writes the manifest: the image build does it, and so does CI.
 project = DbtProject(Path(__file__).parents[3] / "dbt")
@@ -25,7 +36,71 @@ def dbt_models(context: dg.AssetExecutionContext):
     yield from dbt.cli(["build"], context=context).stream()
 
 
+def period_profile(conn, model: str) -> list[dict]:
+    """Rows and the percentage of nulls per column for each source period, oldest first."""
+    columns = [r["column_name"] for r in conn.execute(
+        """SELECT column_name FROM information_schema.columns
+           WHERE table_schema = 'staging' AND table_name = %s ORDER BY ordinal_position""",
+        (model,),
+    )]
+    query = sql.SQL("SELECT source_period, count(*) AS n, {} FROM {} GROUP BY 1 ORDER BY 1").format(
+        sql.SQL(", ").join(sql.SQL("count({})").format(sql.Identifier(c)) for c in columns),
+        sql.Identifier("staging", model),
+    )
+    with conn.cursor(row_factory=tuple_row) as cursor:
+        return [
+            {"period": period, "rows": rows,
+             "null_percent": {c: round(100 * (1 - filled / rows), 1)
+                              for c, filled in zip(columns, counts)}}
+            for period, rows, *counts in cursor.execute(query)
+        ]
+
+
+def unusual(profile: list[dict], expected_period: str) -> list[str]:
+    """Compare the newest period with the one before it and with the calendar."""
+    if not profile:
+        return ["no rows"]
+    *_, newest = profile
+    found = []
+    if newest["period"] < expected_period:
+        found.append(f"{expected_period} is late, the newest period is {newest['period']}")
+    if len(profile) > 1:
+        previous = profile[-2]
+        change = 100 * (newest["rows"] / previous["rows"] - 1)
+        if abs(change) > MAX_ROW_CHANGE:
+            found.append(f"{newest['period']}: rows changed by {change:+.0f}%")
+        for column, percent in newest["null_percent"].items():
+            before = previous["null_percent"][column]
+            if abs(percent - before) > MAX_NULL_CHANGE:
+                found.append(f"{newest['period']}: nulls in {column} went from {before}% to {percent}%")
+    return found
+
+
+@dg.multi_asset_check(specs=[dg.AssetCheckSpec("source_periods", asset=m) for m in FORM_D_MODELS])
+def form_d_source_periods():
+    """Record rows, null rates and the newest quarter. Unusual values warn, they never block."""
+    with storage.warehouse() as conn:
+        expected = conn.execute(
+            "SELECT to_char(current_date - %s - interval '3 months', 'YYYY-\"Q\"Q') AS period",
+            (PUBLISHED_WITHIN_DAYS,),
+        ).fetchone()["period"]
+        for model in FORM_D_MODELS:
+            profile = period_profile(conn, model)
+            found = unusual(profile, expected)
+            yield dg.AssetCheckResult(
+                asset_key=model, check_name="source_periods", passed=not found,
+                severity=dg.AssetCheckSeverity.WARN,
+                metadata={
+                    "unusual": found,
+                    "newest_period": profile[-1]["period"] if profile else "none",
+                    "rows": {p["period"]: p["rows"] for p in profile},
+                    "null_percent": {p["period"]: p["null_percent"] for p in profile[-2:]},
+                },
+            )
+
+
 assets = [dbt_models]
+checks = [form_d_source_periods]
 job = dg.define_asset_job("dbt_job", dg.AssetSelection.assets(dbt_models))
 # Off by default. Runs after both daily ingestion schedules.
 schedule = dg.ScheduleDefinition(job=job, cron_schedule="0 7 * * *")
