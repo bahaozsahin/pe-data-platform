@@ -6,6 +6,8 @@ Commands for running, checking and repairing the pipeline. Start with the
 
 | Task | Section |
 |---|---|
+| Refresh the data or add Form ADV | [Load new data](#load-new-data) |
+| Fix a problem | [Troubleshooting](#troubleshooting) |
 | Change dbt models or the dashboard | [dbt](#change-dbt-models), [dashboard](#change-the-dashboard) |
 | Change the warehouse schema | [Migrations](#warehouse-migrations) |
 | Preview, load or replay a period | [Preview](#preview-a-bronze-load), [load](#load-a-bronze-period) |
@@ -25,11 +27,14 @@ docker compose exec dagster-webserver dagster job execute -m pe_platform.definit
 ```
 
 Use **Refresh dashboard** in Superset to bypass cached results. Reimporting the
-dashboard overwrites local edits. The optional adviser load runs independently.
+dashboard overwrites local edits. The optional adviser load runs independently. It adds about
+10 million rows of Form ADV, which the dashboard does not use yet.
 
 ```sh
 docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_adv_job
 ```
+
+For daily runs, enable the schedules in Dagster under **Automation**. They start disabled.
 
 `form_adv_job` and `form_d_job` end by loading periods whose newest revision was never loaded
 into Postgres. [Restored older revisions](loading.md#warehouse-assets) stay until a newer
@@ -45,6 +50,23 @@ retains the earlier failures and skips discovery.
 
 SeaweedFS also serves its S3 API on http://localhost:8333, with `S3_ACCESS_KEY` and
 `S3_SECRET_KEY` from `.env`, and its cluster status on http://localhost:9333.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| A job stopped halfway | Start a fresh run. Ingestion checks completed work and dbt rebuilds its models. |
+| Form D reports `RevisionMismatch` | The archive's revision changed or could not be confirmed. Start a new `form_d_job` to check the current version. |
+| A run names failed files | Check the [file counts](#load-new-data). Start a fresh source job to retry discovery and downloads. |
+| A new run stays queued after a crash | Cancel the dead runs in Dagster under **Runs**, or wait. They end after three hours. |
+| `Set SEC_USER_AGENT in .env` | Do step 2 of the [quick start](../README.md#try-it), then run `docker compose --profile bi up -d`. |
+| `dbt_job` fails a test | A model can already be replaced when its test fails. Dependent builds are skipped. Check the failed rule, fix the cause and rerun. |
+| The dashboard shows old numbers | Charts are remembered for an hour. Use **Refresh dashboard**. |
+| The data looks wrong | [Check it, then repair it](#verify-loaded-data). |
+| A migration fails | [Read its log and try again](#warehouse-migrations). |
+
+Still stuck? [Open an issue](https://github.com/bahaozsahin/pe-data-platform/issues) and include the
+command and error message. Remove credentials and personal details before sharing logs.
 
 ## Change dbt models
 

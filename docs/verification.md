@@ -79,7 +79,7 @@ A separate Python calculation read the original TSVs from the archived ZIPs and
 matched primary issuers to filings by accession number. It compared five measures
 with Superset's chart API across 610 groups and four filtered selections. All 614
 comparisons matched before and after the ADV load. Both
-[README queries](../README.md#explore-the-data) ran successfully. The example filing
+[example queries](explore.md) ran successfully. The example filing
 showed $507,055,000 in the mart and the bronze text.
 
 To repeat the comparison, start with the unfiltered total and group by each
@@ -157,7 +157,7 @@ SEC contact. Eight migrations applied. The run covered seven real quarters from
   calculation read the archived TSVs directly, joined the primary
   issuer to each filing and compared five measures with the Superset chart API.
   All 610 groups and four filter cases matched through the chart API.
-- Both [example queries](../README.md#explore-the-data) ran successfully. Filing
+- Both [example queries](explore.md) ran successfully. Filing
   `0002125750-26-000001` reported $507,055,000 in both bronze and the offering mart.
 
 ## Form D revision and retry checks
