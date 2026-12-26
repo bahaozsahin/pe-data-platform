@@ -725,11 +725,11 @@ Amounts go up to 591 billion, so use `numeric` and not `integer`.
   indefinite amounts. Distinguish a reported zero from an unknown or invalid value.
 - [x] Add dbt data tests for required fields, valid codes and key uniqueness. Test issuers
   on the **combination** of accession and issuer sequence. Reconcile rows by source period.
-- [ ] Run the [test plan](#data-quality-and-testing) in CI and through Dagster. Demonstrate
+- [x] Run the [test plan](#data-quality-and-testing) in CI and through Dagster. Demonstrate
   that a blocking test failure identifies the model and skips dependent models.
-- [ ] Track counts, null rates and the latest available source period in Dagster. Test that
+- [x] Track counts, null rates and the latest available source period in Dagster. Test that
   a warning is visible without blocking a valid build.
-- [ ] For selected entities with verified business keys, compare two revisions of the
+- [x] For selected entities with verified business keys, compare two revisions of the
   same source period by replaying archived inputs or capturing history before replacement.
   Report inserted and deleted keys, changed fields, old and new values, both revision IDs
   and observation times. Test corrections separately from amendments filed by issuers.
@@ -750,8 +750,20 @@ The dbt part took about 2 s and the whole job 15 s.
 - Changing one real issuer's primary flag failed `form_d_one_primary_issuer_per_filing`
   and the run. Restoring it passed again. [The fixture test](../tests/test_dbt.py) repeats
   this in CI with a new notice, its amendment and a second issuer.
-- Skipping a dependent **model** cannot be shown until the first mart exists.
+- A failed test also skips the models behind it. The fixture test shows this with a stand-in
+  model, because no mart exists yet.
 - The daily schedule was not run.
+
+#### Tracking and comparison verification
+
+The seven real quarters gave no [tracking](architecture.md#source-period-tracking) warnings.
+The SEC offered one version of each, so an edited copy of 2026-Q3 was published in the
+isolated stack. It removed one filing, changed one amount and blanked 3,232 jurisdictions.
+
+- The issuers check warned that nulls in `jurisdiction` went from 0% to 20%. The run succeeded.
+- The [comparison](architecture.md#comparing-rows) listed exactly those changes and nothing
+  else, in 4 s, and named the two tables it does not cover.
+- [Comparison tests](../tests/test_warehouse_compare.py) separate a correction from an amendment.
 
 ### Phase 4 — Model filings and issuers
 

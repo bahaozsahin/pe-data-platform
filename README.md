@@ -64,6 +64,10 @@ The models are in [`dbt/`](dbt/models/staging). See the [staging rules](docs/arc
 The dbt project is part of the image. After changing it or pulling a new version, run
 `docker compose up -d --build`.
 
+Each run also records rows, missing values and the newest quarter in the `source_periods`
+check of each table. It [warns about unusual values](docs/architecture.md#source-period-tracking)
+and never blocks a build.
+
 ## Backfill historical manifests
 
 For archives converted before revision-specific publication, launch
@@ -368,6 +372,19 @@ ops:
 
 A repair keeps the loaded revision, even if a newer one is published. It does not
 fix schema damage or `unexpected_rows`.
+
+## Compare two versions of a quarter
+
+When the SEC republishes a Form D quarter, list the filings that changed:
+
+```sh
+docker compose exec -T dagster-webserver python -m pe_platform.warehouse.compare form_d 2026-Q1
+```
+
+The JSON report has both versions, when each was downloaded, inserted and deleted keys,
+and old and new values. It compares the newest version with the one before it. Add
+`--version` to explain an older one. Exit code 2 means there is nothing to compare or an
+archived file is damaged. See [what it covers](docs/architecture.md#comparing-rows).
 
 ## Design notes
 
