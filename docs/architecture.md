@@ -120,25 +120,51 @@ several models appear as observations or only in the run log. They still fail th
 
 | Mart | Grain | Key |
 |---|---|---|
+| `fct_filing` | One filing, new notice or amendment | `accession_number` |
+| `fct_offering` | One offering, as its newest loaded filing describes it | `file_number` |
 | `dim_issuer` | One issuer, including those never listed as primary | `cik` |
-| `fct_offering` | One filing, new notice or amendment | `accession_number` |
+| `dim_industry` | One industry on the form, with its sector | `industry_group` |
+| `dim_exemption` | One exemption on the form, with its meaning | `exemption_code` |
+| `bridge_filing_exemption` | One exemption claimed by a filing | `accession_number`, `exemption_code` |
+
+```mermaid
+erDiagram
+    dim_issuer ||--o{ fct_filing : "files as primary issuer"
+    dim_issuer ||--o{ fct_offering : "raises"
+    dim_industry ||--o{ fct_filing : "classifies"
+    dim_industry ||--o{ fct_offering : "classifies"
+    fct_offering ||--|{ fct_filing : "is updated by"
+    fct_filing ||--o{ bridge_filing_exemption : "claims"
+    dim_exemption ||--o{ bridge_filing_exemption : "explains"
+```
+
+- **Filing or offering.** Count activity over time in `fct_filing`. Add up money in `fct_offering`,
+  where each offering counts once. On the same day, a filing that another one amends is the older
+  one. Accession numbers alone do not follow that order.
+- **Offerings from before the first loaded quarter** have amendments but no notice, so their
+  `notice_*` columns are `NULL`.
+- **Several exemptions.** Most filings claim more than one. Joining the bridge to amounts repeats
+  them, so filter to one exemption first.
+- **Lookup tables.** `dim_industry` and `dim_exemption` are CSV files in [`dbt/seeds/`](../dbt/seeds),
+  taken from Items 4 and 6 of [Form D](https://www.sec.gov/files/formd.pdf). A value that is
+  missing from them fails the run.
 
 - **Names change.** `dim_issuer` describes an issuer as in its newest filing. On the same day
   the highest accession number wins. Older names stay in `stg_form_d__issuers`.
-- **One primary issuer.** `fct_offering.cik` is the primary issuer and `issuer_count` counts all
+- **One primary issuer.** `fct_filing.cik` is the primary issuer and `issuer_count` counts all
   of them. Issuers are grouped before the join, so amounts are never repeated. A filing with no
-  primary issuer or several fails a staging test, and the marts are not rebuilt.
+  primary issuer or several fails a staging test, and the fact tables and `dim_issuer` are not rebuilt.
 - **Two dates.** `filing_date` is when the SEC received the filing. `first_sale_date` can be
   years earlier.
 
-Which filings each measure uses:
+Which filings each measure of `fct_filing` uses:
 
 | Measure | Filings |
 |---|---|
 | New notices | `NOT is_amendment` |
 | Amendments | `is_amendment` |
 | Issuers | Distinct `cik` of the selected filings |
-| Reported amount sold | `NOT is_amendment`. An amendment restates the total of its offering. |
+| Reported amount sold | `NOT is_amendment`. An amendment restates the total of its offering. For the newest total, use `fct_offering`. |
 
 `total_amount_sold` is the total since the offering began, not money raised in the quarter.
 
@@ -226,18 +252,15 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 
 ## Data model
 
-The [two current marts](#form-d-marts) describe issuers and their Form D filings.
-The remaining tables below are planned. The next release will explore which funds
+The [current marts](#form-d-marts) cover Form D. The tables below are planned. The next release will explore which funds
 connect to these filings and who advises them. See the [roadmap](roadmap.md).
 
 | Table | Grain | From |
 |---|---|---|
 | `dim_adviser` | one adviser (SEC/CRD number) | Form ADV base filing |
 | `dim_private_fund` | one private fund (fund ID) | ADV Schedule D 7.B.1 |
-| `dim_issuer` | one Form D issuer (CIK) | Form D issuers |
 | `fct_fund_snapshot` | fund × ADV filing period | ADV Schedule D 7.B.1 (assets, investor counts) |
-| `fct_offering` | one Form D filing (accession number) | Form D offerings |
-| `bridge_fund_offering` | fund × Form D file number | `*_schedule_d_7b1a22` (`FilingID`, `ReferenceID` → file number) |
+| `bridge_fund_offering` | fund × Form D offering (file number) | `*_schedule_d_7b1a22` (`FilingID`, `ReferenceID` → file number) |
 | `dim_entity` | one resolved real-world entity | Splink clusters over advisers, funds and issuers |
 
 Grains and keys are confirmed against real data when each staging model is built.

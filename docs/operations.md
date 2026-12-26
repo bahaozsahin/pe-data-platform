@@ -71,7 +71,8 @@ command and error message. Remove credentials and personal details before sharin
 ## Change dbt models
 
 The dbt project is part of the image. After changing it or pulling a new version, run
-`docker compose up -d --build`.
+`docker compose up -d --build`. If the update changes the dashboard files, run `dbt_job` and then the
+[dashboard import](../README.md#try-it) too.
 
 Each run also records rows, missing values and the newest quarter in the `source_periods`
 check of each staging table. It [warns about unusual values](architecture.md#source-period-tracking)

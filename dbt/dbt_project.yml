@@ -11,3 +11,8 @@ models:
     +materialized: table
     marts:
       +schema: marts
+
+seeds:
+  pe_platform:
+    +meta: {dagster: {group: dbt}}
+    +schema: marts

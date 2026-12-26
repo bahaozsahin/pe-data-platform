@@ -28,7 +28,7 @@ models:
         description: The filing that supplied this row.
         data_tests: [not_null]
 
-  - name: fct_offering
+  - name: fct_filing
     description: >
       One row per Form D filing. Count or add up new notices with `not is_amendment`. An
       amendment restates the totals of its offering, so adding it counts the money twice.
@@ -37,7 +37,7 @@ models:
         description: The SEC's number for the filing. The key of this table.
         data_tests: [unique, not_null]
       - name: file_number
-        description: SEC file number of the offering. An amendment keeps the number of its notice.
+        description: The offering, in fct_offering. An amendment keeps the number of its notice.
       - name: cik
         description: The primary issuer. Every filing has exactly one.
         data_tests:
@@ -63,7 +63,9 @@ models:
       - name: is_first_sale_yet_to_occur
         description: Whether the filer said that nothing had been sold yet.
       - name: industry_group
-        description: Industry as the filer reported it.
+        description: Industry as the filer reported it. dim_industry has its sector.
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_industry'), field: industry_group}}
       - name: investment_fund_type
         description: Hedge, private equity, venture capital or other fund. Null outside pooled funds.
       - name: total_offering_amount
@@ -82,7 +84,115 @@ models:
       - name: source_period
         description: Quarter of the SEC file that held the filing, for example 2026-Q3.
 
+  - name: fct_offering
+    description: >
+      One row per offering, as its newest loaded filing describes it. Every offering counts once,
+      so its amounts can be added up. Offerings that began before the first loaded quarter have
+      amendments but no notice.
+    columns:
+      - name: file_number
+        description: SEC file number, shared by a notice and its amendments. The key of this table.
+        data_tests: [unique, not_null]
+      - name: cik
+        description: The primary issuer.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_issuer'), field: cik}}
+      - name: industry_group
+        description: Industry in the newest filing. dim_industry has its sector.
+      - name: investment_fund_type
+        description: Fund type in the newest filing. Null outside pooled funds.
+      - name: filing_count
+        description: Loaded filings of this offering, the notice and its amendments.
+      - name: notice_accession_number
+        description: The first filing. Null if it came before the first loaded quarter.
+      - name: notice_filing_date
+        description: When the SEC received the notice. Null if it is not loaded.
+      - name: notice_amount_sold
+        description: Dollars sold when the notice was filed. Null if it is not loaded.
+      - name: latest_accession_number
+        description: The filing that supplied this row.
+        data_tests: [not_null]
+      - name: latest_filing_date
+        description: When the SEC received the newest filing.
+      - name: first_sale_date
+        description: When the offering first sold. Null if not yet.
+      - name: total_offering_amount
+        description: Null when the filer answered "Indefinite".
+      - name: is_offering_amount_indefinite
+        description: Whether the filer gave no fixed size for the offering.
+      - name: total_amount_sold
+        description: Dollars sold since the offering began, as last reported.
+      - name: total_remaining
+        description: Dollars still to be sold. Null when the filer answered "Indefinite".
+      - name: investor_count
+        description: Investors at the newest filing.
+
+  - name: bridge_filing_exemption
+    description: >
+      One row per filing and exemption it claims. Most filings claim several, so joining this
+      table to amounts repeats them. Filter to one exemption first.
+    columns:
+      - name: accession_number
+        description: The filing, in fct_filing.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('fct_filing'), field: accession_number}}
+      - name: exemption_code
+        description: The exemption, in dim_exemption.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_exemption'), field: exemption_code}}
+
+seeds:
+  - name: dim_industry
+    description: >
+      One row per industry on Form D, with the heading it stands under in Item 4 of
+      [the form](https://www.sec.gov/files/formd.pdf).
+    columns:
+      - name: industry_group
+        description: Industry as the SEC's files spell it. The key of this table.
+        data_tests: [unique, not_null]
+      - name: sector
+        description: Heading on the form. "Commercial" and "Residential" are both real estate.
+        data_tests: [not_null]
+
+  - name: dim_exemption
+    description: >
+      One row per box in Item 6 of [Form D](https://www.sec.gov/files/formd.pdf): the rules that
+      let an offering or a fund skip registration. The descriptions are summaries, not legal advice.
+    config:
+      column_types: {exemption_code: text}
+    columns:
+      - name: exemption_code
+        description: Code in the SEC's files, for example 06c. The key of this table.
+        data_tests: [unique, not_null]
+      - name: exemption_name
+        description: Name of the rule or section, for example Rule 506(c).
+        data_tests: [not_null]
+      - name: law
+        description: Securities Act for the offering, Investment Company Act for the fund.
+      - name: description
+        description: What the exemption covers, in short.
+
 unit_tests:
+  - name: newest_filing_describes_the_offering
+    model: fct_offering
+    given:
+      - input: ref('fct_filing')
+        rows:
+          # Filed on one day, and the amendment has the lower number.
+          - {accession_number: "2", file_number: same day, filing_date: 2025-01-02, is_amendment: false, total_amount_sold: 0}
+          - {accession_number: "1", file_number: same day, filing_date: 2025-01-02, is_amendment: true, previous_accession_number: "2", total_amount_sold: 50}
+          - {accession_number: "3", file_number: before 2025, filing_date: 2025-01-02, is_amendment: true, previous_accession_number: "0", total_amount_sold: 70}
+          - {accession_number: "4", file_number: before 2025, filing_date: 2025-06-02, is_amendment: true, previous_accession_number: "3", total_amount_sold: 60}
+          - {accession_number: "5", file_number: notice only, filing_date: 2025-01-02, is_amendment: false, total_amount_sold: 10}
+    expect:
+      rows:
+        - {file_number: same day, filing_count: 2, notice_accession_number: "2", notice_amount_sold: 0, latest_accession_number: "1", total_amount_sold: 50}
+        - {file_number: before 2025, filing_count: 2, notice_accession_number: null, notice_amount_sold: null, latest_accession_number: "4", total_amount_sold: 60}
+        - {file_number: notice only, filing_count: 1, notice_accession_number: "5", notice_amount_sold: 10, latest_accession_number: "5", total_amount_sold: 10}
+
   - name: newest_filing_names_the_issuer
     model: dim_issuer
     given:

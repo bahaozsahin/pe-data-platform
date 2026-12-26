@@ -15,6 +15,6 @@ def test_export_has_no_password_and_uses_mart_columns():
 
     (dataset,) = (EXPORT / "datasets/warehouse").glob("*.yaml")
     columns = yaml.safe_load(dataset.read_text(encoding="utf-8"))["columns"]
-    mart = (ROOT / "dbt/models/marts/fct_offering.sql").read_text(encoding="utf-8")
+    mart = (ROOT / "dbt/models/marts/fct_filing.sql").read_text(encoding="utf-8")
     assert not [c["column_name"] for c in columns
                 if not c["expression"] and c["column_name"] not in mart]

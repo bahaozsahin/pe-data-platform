@@ -24,7 +24,8 @@ only open-source tools.
   that also records which file supplied the rows. Readers never see half a period.
 - **Recovery from failures.** One bad file does not stop the others, and a load that loses its
   connection while saving is [checked before any retry](src/pe_platform/warehouse/recovery.py).
-- **Tested models.** [dbt](dbt/models) builds the final tables with 40 data tests and 4 unit tests.
+- **A tested star schema.** [dbt](dbt/models) builds [two fact tables, three dimensions and a
+  bridge](docs/architecture.md#form-d-marts) with 57 data tests and 5 unit tests.
   Malformed rows are set aside and counted, never dropped silently.
 - **Checks on every change.** [CI](.github/workflows/ci.yml) runs 207 tests against a real Postgres,
   applies the migrations, proves that a broken one rolls back, and builds both images.
@@ -60,7 +61,7 @@ flowchart LR
     end
     subgraph pg["Database · Postgres"]
         bronze["bronze<br>the SEC's text, unchanged"] -->|"dbt<br>cleans and tests"| staging["staging<br>dates, numbers, clean IDs"]
-        staging -->|"dbt<br>models"| marts["marts<br>issuers and filings"]
+        staging -->|"dbt<br>models"| marts["marts<br>filings, offerings, issuers"]
     end
     parquet -->|"Python loads<br>what changed"| bronze
     marts --> dash["Dashboard · Superset"]
@@ -71,7 +72,7 @@ The last two use dbt's usual names.
 
 Dagster runs these steps and shows how each table is built:
 
-![Dagster lineage from the raw Form D files to the two final tables, with all checks passed](docs/images/dagster-lineage.png)
+![Dagster lineage from the raw Form D files to the final tables, with all checks passed](docs/images/dagster-lineage.png)
 
 A second source, [Form ADV](https://adviserinfo.sec.gov/adv), describes investment advisers and the
 funds they run. An [optional job](docs/operations.md#load-new-data) loads its 10 million rows into
@@ -87,7 +88,7 @@ bronze, but they are not modeled yet. Linking those funds to their Form D filing
 | [Superset](https://superset.apache.org) | The whole dashboard is saved as files in this repo, so anyone can rebuild it. |
 | [dbmate](https://github.com/amacneil/dbmate) | Database changes are plain SQL files, applied in order. |
 
-**Why is the loader so big?** It is about 1,800 lines of Python, next to 105 lines of SQL models.
+**Why is the loader so big?** It is about 1,800 lines of Python, next to about 150 lines of SQL models.
 Reloading whole periods would be simpler and, at this size, fast enough. The extra code finds the
 tables that really changed, records where every row came from, and can check or repair a period
 later. In a [synthetic benchmark](docs/verification.md#loading-only-what-changed), correcting one of 50

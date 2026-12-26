@@ -1,0 +1,36 @@
+industry_group,sector
+Agriculture,Agriculture
+Commercial Banking,Banking & Financial Services
+Insurance,Banking & Financial Services
+Investing,Banking & Financial Services
+Investment Banking,Banking & Financial Services
+Pooled Investment Fund,Banking & Financial Services
+Other Banking and Financial Services,Banking & Financial Services
+Business Services,Business Services
+Coal Mining,Energy
+Electric Utilities,Energy
+Energy Conservation,Energy
+Environmental Services,Energy
+Oil and Gas,Energy
+Other Energy,Energy
+Biotechnology,Health Care
+Health Insurance,Health Care
+Hospitals and Physicians,Health Care
+Pharmaceuticals,Health Care
+Other Health Care,Health Care
+Manufacturing,Manufacturing
+Commercial,Real Estate
+Construction,Real Estate
+REITS and Finance,Real Estate
+Residential,Real Estate
+Other Real Estate,Real Estate
+Retailing,Retailing
+Restaurants,Restaurants
+Computers,Technology
+Telecommunications,Technology
+Other Technology,Technology
+Airlines and Airports,Travel
+Lodging and Conventions,Travel
+Tourism and Travel Services,Travel
+Other Travel,Travel
+Other,Other

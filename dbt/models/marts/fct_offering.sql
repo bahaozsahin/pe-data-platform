@@ -1,33 +1,37 @@
-with issuers as (
-    -- One row per filing, so further issuers cannot repeat its amounts.
+with filings as (
     select
-        accession_number,
-        max(cik) filter (where is_primary_issuer) as cik,
-        count(*) as issuer_count
-    from {{ ref('stg_form_d__issuers') }}
-    group by 1
+        *,
+        count(*) over (partition by file_number) as filing_count,
+        -- Accession numbers do not always follow the order of filings on the same day.
+        accession_number in (
+            select previous_accession_number from {{ ref('fct_filing') }}
+            where previous_accession_number is not null
+        ) as is_superseded
+    from {{ ref('fct_filing') }}
+),
+
+latest as (
+    select distinct on (file_number) *
+    from filings
+    order by file_number, filing_date desc, is_superseded, accession_number desc
 )
 
 select
-    accession_number,
-    s.file_number,
-    i.cik,
-    i.issuer_count,
-    s.submission_type,
-    o.is_amendment,
-    o.previous_accession_number,
-    s.filing_date,
-    o.first_sale_date,
-    o.is_first_sale_yet_to_occur,
-    o.industry_group,
-    o.investment_fund_type,
-    o.total_offering_amount,
-    o.is_offering_amount_indefinite,
-    o.total_amount_sold,
-    o.total_remaining,
-    o.minimum_investment,
-    o.investor_count,
-    o.source_period
-from {{ ref('stg_form_d__offerings') }} o
-join {{ ref('stg_form_d__submissions') }} s using (accession_number)
-left join issuers i using (accession_number)
+    l.file_number,
+    l.cik,
+    l.industry_group,
+    l.investment_fund_type,
+    l.filing_count,
+    n.accession_number as notice_accession_number,
+    n.filing_date as notice_filing_date,
+    n.total_amount_sold as notice_amount_sold,
+    l.accession_number as latest_accession_number,
+    l.filing_date as latest_filing_date,
+    l.first_sale_date,
+    l.total_offering_amount,
+    l.is_offering_amount_indefinite,
+    l.total_amount_sold,
+    l.total_remaining,
+    l.investor_count
+from latest l
+left join filings n on n.file_number = l.file_number and not n.is_amendment
