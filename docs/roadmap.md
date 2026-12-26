@@ -10,7 +10,8 @@ replaces them. [Recovery checks](#integrity-and-recovery-verification) complete 
 The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now load new
 revisions into Postgres. [Form D staging](#form-d-staging-verification) and the [marts](#form-d-marts-verification)
 are built with dbt, and the [dashboard](#fundraising-dashboard-verification) runs on them.
-The [whole pipeline](#pipeline-verification) was verified from a clean clone. Next, document v1.0.
+The [whole pipeline](#pipeline-verification) was verified from a clean clone. The
+[README](../README.md) documents v1.0. Next, tag the release.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -28,7 +29,7 @@ when splitting a phase into PRs.
 
 #### Warehouse migrations
 
-- [x] Run [dbmate](../README.md#warehouse-migrations) before Dagster starts. Record the
+- [x] Run [dbmate](operations.md#warehouse-migrations) before Dagster starts. Record the
   version, application time and database role for each migration in `ops.schema_migrations`.
 - [x] Verify fresh installation, adoption of an existing volume without losing ingestion
   history, a no-op rerun and recovery from a failed transactional migration.
@@ -71,7 +72,7 @@ when splitting a phase into PRs.
 ##### PR 4B — Load planning and schema management
 
 - [x] **4B.1** Build the [typed load plan](architecture.md#bronze-load-planning) and
-  [read-only preview](../README.md#preview-a-bronze-load) with actions, reasons and
+  [read-only preview](operations.md#preview-a-bronze-load) with actions, reasons and
   write estimates. Compare against the actual warehouse load. Test skipped revisions,
   replay, reissues, no-op reruns and incomplete inventories.
 - [x] **4B.2a** Create the [schema audit ledger](architecture.md#bronze-schema-audit)
@@ -248,7 +249,7 @@ verified recovery, attribution across runs and the final read-only check.
 
 #### ADV schema deployment
 
-**4B.3b.2** — Ran the [manual job](../README.md#prepare-postgresql-bronze-schemas)
+**4B.3b.2** — Ran the [manual job](operations.md#prepare-postgresql-bronze-schemas)
 against 1,111 published ADV manifests from January through November 2026 in an
 isolated Docker stack. The January preview left the catalog unchanged. Applying
 its exact filename and version created 101 tables and 101 valid period indexes
@@ -676,7 +677,7 @@ each run raises WAL for both strategies. No performance threshold is set yet.
 
 ### Phase 2 — Validate Form D on real archives
 
-- [x] Run `form_d_job` with the [SEC contact configured locally](../README.md#run).
+- [x] Run `form_d_job` with the [SEC contact configured locally](../README.md#quick-start).
   Verify archive discovery, revision markers, table names, headers, encoding and delimiters.
 - [x] Reconcile accepted and rejected rows by table. Investigate missing tables and
   unexpected rejects before using the data for modelling.
@@ -867,13 +868,21 @@ covered: the daily schedules and a correction published by the SEC itself.
 
 ### Phase 7 — Document v1.0
 
-- [ ] Lead the README with the question, dashboard screenshot, measured results and quick start.
-- [ ] Show the implemented pipeline and model lineage. Include an example query, metric
+- [x] Lead the README with the question, dashboard screenshot, measured results and quick start.
+- [x] Show the implemented pipeline and model lineage. Include an example query, metric
   definitions, quality checks, known limitations and recovery steps.
-- [ ] Check the instructions from a fresh clone and link the release to the verified commit.
+- [x] Check the instructions from a fresh clone.
+- [ ] Tag v1.0 and link the release to the verified commit.
 
 **Done when** a reader can recreate the dashboard and trace one displayed figure back
 through the mart, staging model and bronze table to an SEC filing.
+
+#### README verification
+
+On 2026-12-26 the exact commands and SQL from the [README](../README.md#quick-start) ran in a
+fresh clone with empty volumes. Both jobs passed and all 614 dashboard results matched the raw
+text. The coal mining figure led from the dashboard through the mart, staging and bronze to the
+same amount in the filing on sec.gov.
 
 ## Data quality and testing
 
