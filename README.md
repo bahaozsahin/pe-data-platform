@@ -11,9 +11,10 @@ The stack runs locally in Docker.
 
 ![Form D fundraising dashboard](docs/images/fundraising-dashboard.jpg)
 
-In the [December 2026 full load](docs/verification.md#everything-loaded), the warehouse held **10.8 million rows
-across 107 bronze tables** for Form D and Form ADV. The dashboard uses Form D alone. All **614
-dashboard comparisons** matched an independent calculation from the source text.
+The [December 2026 release check](docs/verification.md#source-coverage-and-storage) loaded
+**11.1 million rows across 107 bronze tables** for Form D and Form ADV. The dashboard uses
+Form D alone. All **614 dashboard comparisons** matched an independent calculation from
+the source text.
 
 In a [synthetic benchmark](docs/verification.md#loading-only-what-changed), correcting one of
 50 tables took **0.50 s** with selective loading and **5.50 s** with full-period replacement.
@@ -42,7 +43,8 @@ offerings. See the [limits](#limits) before interpreting the amounts.
 ## Try it
 
 Install Git, Python 3.10 or newer for the setup script, and [Docker](https://docs.docker.com/get-started/get-docker/)
-with Compose. The Form D containers peaked at 2.7 GB in the [original run](docs/verification.md#from-a-fresh-clone).
+with Compose. The containers peaked at 2.7 GB with Form D in [earlier runs](docs/verification.md#from-a-fresh-clone)
+and at 3.8 GiB with [Form ADV loaded too](docs/verification.md#source-coverage-and-storage).
 Allow extra memory for Docker, the build and your operating system.
 
 **1. Get the code and create your settings.** The script writes a `.env` file with random passwords.
@@ -218,16 +220,16 @@ would give $21.94 trillion, compared with $1.26 trillion for new notices alone.
 
 ## Can I trust it?
 
-These [December 2026 results](docs/verification.md) include a fresh Form D installation,
-a controlled failure and a separate full warehouse load. Live SEC coverage can change.
+These [December 2026 checks](docs/verification.md#v101-release-check) used a fresh clone
+and empty storage. Failure tests used separate fixtures. Live SEC coverage can change.
 
 | Check | Result |
 |---|---|
-| Original fresh start | 824,393 Form D rows loaded in 71 seconds, then modeled in 23 |
+| First run | 824,393 Form D rows loaded in 43 seconds, modeled in 19 and the dashboard imported in 6 |
 | Run it again | No new archive downloads or bronze row replacements. Rebuilt dbt tables had identical contents. |
-| Dashboard | All 614 groups and filter cases matched a [calculation from archived ZIPs](docs/verification.md#preliminary-form-d-run) |
-| Broken test file | Caught by a data test, and the dashboard kept its last good data |
-| Everything loaded | 10.8 million Form D and Form ADV rows, every table matching its checksum |
+| Dashboard | All 614 groups and filter cases matched a [calculation from archived ZIPs](docs/verification.md#form-d-accuracy) |
+| Recovery | A controlled run reported two failed archives. The next run fetched just those two. |
+| Full warehouse | 11,091,964 rows loaded across 107 bronze tables. Another 119 Form ADV rows were quarantined. |
 
 ### Limits
 

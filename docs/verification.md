@@ -1,16 +1,142 @@
 # Results
 
-The original runs used an Intel Core i9-14900HX, 32 GB RAM and a 15.5 GB Docker limit.
-Source coverage and timings refer to the specified runs. The benchmark uses generated data.
-The full work log of v1.0 is in the
-[v1.0.0 tag](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/roadmap.md).
+Start with the [release check](#v101-release-check) for the current pipeline. The
+[original fresh install](#from-a-fresh-clone), [upgrade](#everything-loaded) and
+[synthetic benchmark](#loading-only-what-changed) are separate measurements.
+
+All runs used one computer with an Intel Core i9-14900HX, 32 GB RAM and a 15.5 GiB Docker limit.
+
+## v1.0.1 release check
+
+On 2026-12-26 a fresh GitHub clone of
+[`6fe10cc`](https://github.com/bahaozsahin/pe-data-platform/commit/6fe10cce9451236ac11561a37eac578a51ac89e4)
+started with an empty lake and PostgreSQL database. All eight migrations applied.
+The first query found zero ingestion records. The services used private volumes and
+alternate local ports. The [setup script](../scripts/init_env.py) ran in a Python
+container with newly generated credentials and Compose supplied the SEC contact.
+It was also run with Python 3.13 on Windows in another clone of the same commit. It filled
+in every password, and a second run left the file unchanged.
+
+### Time to a working dashboard
+
+Compose returned after 15 seconds with cached build layers. Superset's health endpoint
+responded 32 seconds after startup began. The two jobs and import then took 68 seconds
+in total. The [quick start](../README.md#try-it) includes a readiness check because
+initialization can continue after Compose returns. A separate build of commit `dac15d3`
+with no cached layers took 111 seconds. Base images already on the computer were reused.
+
+| Command | First run | Repeat |
+|---|---:|---:|
+| `form_d_job` | 43 s | 18 s |
+| `dbt_job` | 19 s | 17 s |
+| Superset dashboard import | 6 s | Already installed |
+| Optional `form_adv_job` | 264 s | 13 s |
+
+### Source coverage and storage
+
+| Source | Periods | Bronze tables | Loaded rows | Quarantined rows | Table manifests |
+|---|---|---:|---:|---:|---:|
+| Form D | 7 quarters, 2025-Q1 through 2026-Q3 | 6 | 824,393 | 0 | 42 |
+| Form ADV | 23 months, 2025-01 through 2026-11 | 101 | 10,267,571 | 119 | 2,323 |
+| Total | 30 periods | 107 | 11,091,964 | 119 | 2,365 |
+
+All 30 archived ZIPs matched their recorded sizes and SHA-256 digests. All 2,365
+Parquet objects matched their manifests, including row counts, column order,
+lineage and content checksums. The 119 rejects reconciled to 42 quarantine objects.
+
+[Deep verification](operations.md#verify-loaded-data) for each period recomputed
+the table checksums from PostgreSQL. All 30 reports returned `verified`. Repeating
+ADV left the warehouse at 30 committed loads and 2,365 table audit records.
+Neither source job downloaded archives or rewrote bronze rows on its repeat.
+
+The warehouse database grew from 319 MB after Form D to 2.86 GB after Form ADV.
+At that point the PostgreSQL data directory occupied 3.71 GiB and the lake data
+directory occupied 457 MiB. These directory sizes include service overhead and
+exclude Docker images and build caches.
+
+The highest simultaneous readings across the five running containers were
+2.05 GiB for Form D through dashboard setup, 2.01 GiB for its repeat, 3.64 GiB for Form ADV and 3.82 GiB for the ADV repeat. These are sampled
+`docker stats` totals at roughly three-second intervals. They include resident
+services and can miss short peaks. Allow extra capacity for builds and the host.
+
+### Form D accuracy
+
+The seven quarters from 2025-Q1 through 2026-Q3 produced 824,393 bronze rows and
+zero rejects. The two marts held 104,845 filings and 78,866 issuers. The dashboard
+counts 77,825 distinct **primary** issuers. The issuer dimension also includes
+issuers that only appeared as additional parties.
+
+The repeat produced identical row counts and ordered content fingerprints for all
+17 tables across `ops`, `bronze`, `staging` and `marts`. The seven load records and
+42 table-level audit records remained unchanged. dbt rebuilt its models.
+
+Both dbt runs built five models. All four unit tests and 39 data tests passed.
+The [warning rule](../dbt/tests/form_d_unusual_values.sql) found one malformed
+previous accession number and one amount sold above its offering amount. Both rows
+remain available for analysis.
+
+A separate Python calculation read the original TSVs from the archived ZIPs and
+matched primary issuers to filings by accession number. It compared five measures
+with Superset's chart API across 610 groups and four filtered selections. All 614
+comparisons matched before and after the ADV load. Both
+[README queries](../README.md#explore-the-data) ran successfully. The example filing
+showed $507,055,000 in the mart and the bronze text.
+
+To repeat the comparison, start with the unfiltered total and group by each
+combination of quarter, industry and fund type. Count new notices, amendments and
+distinct primary CIKs. Among new notices, calculate the median positive amount sold
+and the share reporting zero. Then repeat the five measures for each selection below.
+
+- 2026-Q3
+- Biotechnology or Oil and Gas
+- Issuers outside pooled funds
+- Hedge funds in the Pooled Investment Fund industry in 2025-Q1 or 2025-Q2
+
+### Browser and recovery checks
+
+After loading ADV, a temporary local user opened the imported dashboard in Chrome.
+All eight charts rendered. The **New notices** tile matched the corresponding
+group counts when applying each filter alone and all three together.
+
+| Dashboard selection | New notices |
+|---|---:|
+| No filters | 65,550 |
+| Quarter = 2026-Q3 | 10,291 |
+| Industry = Pooled Investment Fund | 35,200 |
+| Fund type = Hedge Fund | 3,116 |
+| All three selections | 505 |
+| Clear all | 65,550 |
+
+Superset could read the issuer mart. Queries against staging and bronze were denied,
+and Superset blocked a table creation request.
+
+Ruff passed. All 207 repository tests passed in 51.88 s with a separate PostgreSQL
+test database and the dashboard export mounted read-only. Coverage included
+[damaged ZIPs and interrupted publication](../tests/test_bronze.py),
+[failed staging rules and skipped marts](../tests/test_dbt.py) and
+[correction and replay provenance](../tests/test_warehouse_integrity.py).
+
+An additional Dagster exercise used synthetic archives and an in-memory lake.
+Two quarters were already loaded. Of five new archives, one lookup returned 404,
+one timed out and recovered on retry, and one changed its revision between HEAD
+and GET. The run committed three new quarters and reported both outstanding files.
+The next run downloaded just those two, bringing the warehouse to seven quarters.
+A third run downloaded none.
+
+### Known limits
+
+- The release check reused cached build layers and ran on one computer.
+- Memory was sampled, so short peaks can be higher. An
+  [earlier Form D run](#from-a-fresh-clone) reached 2.7 GB.
+- Failures and corrected files were simulated. No live Form D correction has been observed.
+- The daily schedules have [not run unattended](#daily-schedules) for days in a row.
 
 ## Preliminary Form D run
 
 Commit `17e56e4` was cloned into an isolated Docker project with empty storage and
 separate ports. The setup script ran in a container and Compose supplied the configured
 SEC contact. Eight migrations applied. The run covered seven real quarters from
-2025-Q1 through 2026-Q3. The final release check will start from the merged instructions.
+2025-Q1 through 2026-Q3. This earlier run informed the quick start.
 
 | Step | First run | Repeat |
 |---|---:|---:|
@@ -30,8 +156,7 @@ SEC contact. Eight migrations applied. The run covered seven real quarters from
 - Superset imported one published dashboard with eight charts. A separate Python
   calculation read the archived TSVs directly, joined the primary
   issuer to each filing and compared five measures with the Superset chart API.
-  All 610 groups and four filter cases matched. This checked chart data through the API.
-  Browser interaction remains part of the final release check.
+  All 610 groups and four filter cases matched through the chart API.
 - Both [example queries](../README.md#explore-the-data) ran successfully. Filing
   `0002125750-26-000001` reported $507,055,000 in both bronze and the offering mart.
 
@@ -49,8 +174,9 @@ on Last-Modified and passed ZIP integrity checks (3,652,689 bytes).
 
 ## From a fresh clone
 
-On 2026-12-26 commit `536051a` was cloned and started with empty storage, following the README. Only
-Form D ran, because the dashboard does not use Form ADV.
+On 2026-12-26 commit `536051a` was cloned and started with empty storage. Only Form D ran
+because the dashboard does not use Form ADV. The full work log is in the
+[v1.0.0 tag](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/roadmap.md).
 
 **Source:** seven SEC archives, 2025-Q1 to 2026-Q3, 24.6 MB in total.
 
