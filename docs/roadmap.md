@@ -1,6 +1,6 @@
 # Roadmap
 
-**Phases 1 and 2 done.** [All 11 ADV months](#full-adv-deployment) are loaded
+**Phases 1 to 4 done.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
@@ -8,8 +8,8 @@ tested scenario. [Deep verification](architecture.md#deep-verification) finds
 changed values in loaded data and [forced repair](architecture.md#forced-repair)
 replaces them. [Recovery checks](#integrity-and-recovery-verification) complete PR 4D.
 The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now load new
-revisions into Postgres. [Form D staging](#form-d-staging-verification) is built with dbt.
-Next, model filings and issuers.
+revisions into Postgres. [Form D staging](#form-d-staging-verification) and the [marts](#form-d-marts-verification)
+are built with dbt. Next, build the fundraising dashboard.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -750,8 +750,7 @@ The dbt part took about 2 s and the whole job 15 s.
 - Changing one real issuer's primary flag failed `form_d_one_primary_issuer_per_filing`
   and the run. Restoring it passed again. [The fixture test](../tests/test_dbt.py) repeats
   this in CI with a new notice, its amendment and a second issuer.
-- A failed test also skips the models behind it. The fixture test shows this with a stand-in
-  model, because no mart exists yet.
+- A failed test also skips the models behind it. The fixture test shows this with the marts.
 - The daily schedule was not run.
 
 #### Tracking and comparison verification
@@ -767,16 +766,30 @@ isolated stack. It removed one filing, changed one amount and blanked 3,232 juri
 
 ### Phase 4 — Model filings and issuers
 
-- [ ] Build `dim_issuer` using the validated issuer key and a documented rule for name changes.
-- [ ] Build `fct_offering` at one row per filing accession. Retain amendments and distinguish
+- [x] Build `dim_issuer` using the validated issuer key and a documented rule for name changes.
+- [x] Build `fct_offering` at one row per filing accession. Retain amendments and distinguish
   filing date from first sale date. Define the treatment of missing or multiple primary issuers.
-- [ ] Test fact and dimension keys, foreign keys and filing types. Check that the issuer
+- [x] Test fact and dimension keys, foreign keys and filing types. Check that the issuer
   join preserves the accession set and reported amounts by period.
-- [ ] Test one new notice followed by an amendment and a filing with multiple issuers.
+- [x] Test one new notice followed by an amendment and a filing with multiple issuers.
   Document which filings contribute to each dashboard measure.
 
 **Done when** filing counts and amounts reconcile with independent SQL over staging.
 An amendment cannot count as a new notice or add its full reported amount to new sales.
+
+#### Form D marts verification
+
+`dbt_job` built both [marts](architecture.md#form-d-marts) from the seven real quarters in an
+isolated stack. All 49 dbt steps ran in under 5 s, with one known warning.
+
+- `fct_offering` has 104,845 filings: 65,550 new notices and 39,295 amendments. Period, type,
+  issuer and amounts of every row match independent SQL over the raw text.
+- `dim_issuer` has 78,866 companies, each with the name from its newest filing.
+- New notices report $1.26 trillion sold. Adding amendments would give $21.94 trillion.
+- 1,010 filings have several issuers, up to 13, and none repeats its amounts.
+- `bi_reader` can read both marts and is refused on `staging` and `bronze`.
+- The [fixture test](../tests/test_dbt.py) covers a notice with two issuers, its amendment
+  under a new name, and a failed staging test that stops both marts.
 
 ### Phase 5 — Build the fundraising dashboard
 
