@@ -18,6 +18,9 @@ Two questions, answered one after the other.
 Since then:
 
 - [x] One bad file or a crashed run no longer holds up the others
+- [x] Isolate Form D archive lookups. The [discovery tests](../tests/test_discovery.py)
+  confirmed that a 404 took one attempt and a persistent 503 took four. Healthy
+  archives were looked up once each. The isolated suite passed 197 tests in 47.33 s.
 - [x] All Python packages and base images have fixed versions
 - [x] The whole Form ADV history since 2025 loads as well, ready for v1.1
 

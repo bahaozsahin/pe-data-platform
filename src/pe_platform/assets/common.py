@@ -6,6 +6,7 @@ import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 
 from pe_platform import bronze, ingest, storage
+from pe_platform.sources import DiscoveryFailure
 from pe_platform.warehouse.load_manager import manage_load
 from pe_platform.warehouse.planner import PlanningError, Revision
 from pe_platform.warehouse.recovery import UnresolvedLoadCommit
@@ -41,19 +42,29 @@ class BronzePeriodConfig(dg.Config):
         return Revision(self.file_name, self.version)
 
 
-def download_new(context, source, files, headers) -> dg.MaterializeResult:
+def download_new(
+    context, source, files, headers, discovery_failures: tuple[DiscoveryFailure, ...] = (),
+) -> dg.MaterializeResult:
     """One failed file stops no other. The job's last step reports it and fails the run."""
     new = ingest.pending_downloads(files, storage.known_versions(source))
     failed = {}
+    for failure in discovery_failures:
+        key = f"{failure.file_name} ({failure.period} discovery)"
+        context.log.error("Lookup failed: %s: %s", key, failure.reason)
+        failed[key] = failure.reason
+    downloaded = 0
     for remote in new:
         context.log.info("Downloading %s (%s)", remote.name, remote.version)
         try:
             ingest.download(remote, headers, context.run.run_id)
+            downloaded += 1
         except Exception as exc:
             context.log.exception("Download failed: %s (%s)", remote.name, remote.version)
             failed[f"{remote.name} ({remote.version})"] = type(exc).__name__
     return dg.MaterializeResult(metadata={
-        "available": len(files), "downloaded": len(new) - len(failed), "failed": failed,
+        "discovered": len(files) + len(discovery_failures), "available": len(files),
+        "discovery_failed": len(discovery_failures), "already_archived": len(files) - len(new),
+        "downloaded": downloaded, "download_failed": len(new) - downloaded, "failed": failed,
     })
 
 

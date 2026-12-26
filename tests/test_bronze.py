@@ -18,7 +18,7 @@ import pytest
 
 from pe_platform import bronze, ingest, storage
 from pe_platform.assets import common
-from pe_platform.sources import RemoteFile
+from pe_platform.sources import DiscoveryFailure, RemoteFile
 
 
 class Lake(dict):
@@ -232,9 +232,11 @@ def test_one_bad_file_stops_no_other_until_a_newer_version_works(lake, monkeypat
                  hashlib.sha256(raw).hexdigest(), remote.version),
             )
 
+    lookups = [DiscoveryFailure("Q4.zip", "Q4", "HTTP 404")]
+
     @dg.asset
     def raw(context: dg.AssetExecutionContext):
-        return common.download_new(context, source, list(files), {})
+        return common.download_new(context, source, list(files), {}, tuple(lookups))
 
     @dg.asset(deps=[raw])
     def lake_bronze(context: dg.AssetExecutionContext):
@@ -258,15 +260,18 @@ def test_one_bad_file_stops_no_other_until_a_newer_version_works(lake, monkeypat
 
     done, error = run()
     assert done == [("Q3", "A")]
+    assert "Q4.zip (Q4 discovery)" in error
     assert "'Q1.zip (A)': 'ValueError'" in error and "'Q2.zip (A)': 'OSError'" in error
     # A run re-executed from this failure skips the first steps but still names their files.
     with dg.DagsterInstance.ephemeral() as instance:
         failed = dg.materialize([raw, lake_bronze, loaded], instance=instance, raise_on_error=False)
         repeat = SimpleNamespace(run_id=str(uuid4()), parent_run_id=failed.run_id)
         assert common._failed_files(SimpleNamespace(instance=instance, run=repeat)) == {
-            "Q1.zip (A)": "ValueError", "Q2.zip (A)": "OSError"}
+            "Q1.zip (A)": "ValueError", "Q2.zip (A)": "OSError",
+            "Q4.zip (Q4 discovery)": "HTTP 404"}
     # The corrected Q1 arrives. The broken version is tried again but no longer fails the run.
-    files.update({remote("B", "Q1"): good, remote("A", "Q2"): good})
-    assert run() == ([("Q1", "B"), ("Q2", "A"), ("Q3", "A")], "")
+    lookups.clear()
+    files.update({remote("B", "Q1"): good, remote("A", "Q2"): good, remote("A", "Q4"): good})
+    assert run() == ([("Q1", "B"), ("Q2", "A"), ("Q3", "A"), ("Q4", "A")], "")
     assert [r["version"] for r in storage.pending_bronze(source)] == ["A"]
     assert run()[1] == ""

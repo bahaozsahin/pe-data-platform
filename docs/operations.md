@@ -19,6 +19,14 @@ Commands for running, checking and repairing the pipeline. Start with the
 into Postgres. [Restored older revisions](loading.md#warehouse-assets) stay until a newer
 one is published.
 
+For an incomplete Form D run, check the `raw_form_d` materialization in Dagster.
+`discovered` counts catalogue links, `available` counts successful lookups and
+`discovery_failed` counts the rest. Available files split into `already_archived`,
+`downloaded` and `download_failed`. The `failed` entries identify the file and stage.
+Even if every lookup fails, earlier pending archives can still reach Postgres.
+Start a fresh `form_d_job` to retry discovery. Re-executing only the warehouse step
+retains the earlier failures and skips discovery.
+
 SeaweedFS also serves its S3 API on http://localhost:8333, with `S3_ACCESS_KEY` and
 `S3_SECRET_KEY` from `.env`, and its cluster status on http://localhost:9333.
 
