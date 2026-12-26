@@ -51,7 +51,8 @@ published.
 Form D comes from sec.gov, which asks automated clients for a contact. Set
 `SEC_USER_AGENT=<app name> <your email>` in `.env`, then run `docker compose up -d`.
 
-Tests: `docker compose exec dagster-webserver pytest tests`
+Tests: `docker compose exec dagster-webserver pytest tests`. This skips the tests that need a
+disposable database. [CI](.github/workflows/ci.yml) runs them all.
 
 ## Build staging and marts
 

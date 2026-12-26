@@ -1,6 +1,6 @@
 # Roadmap
 
-**Phases 1 to 5 done.** [All 11 ADV months](#full-adv-deployment) are loaded
+**Phases 1 to 6 done.** [All 11 ADV months](#full-adv-deployment) are loaded
 in isolation. [Baseline verification](#benchmark-fingerprints) now produces
 fingerprints that can be [compared offline](#offline-baseline-comparison).
 [Selective loading](#load-strategy-comparison) beat full replacement in every
@@ -10,7 +10,7 @@ replaces them. [Recovery checks](#integrity-and-recovery-verification) complete 
 The [ADV](#adv-asset-verification) and [Form D](#form-d-verification) jobs now load new
 revisions into Postgres. [Form D staging](#form-d-staging-verification) and the [marts](#form-d-marts-verification)
 are built with dbt, and the [dashboard](#fundraising-dashboard-verification) runs on them.
-Next, verify the complete pipeline.
+The [whole pipeline](#pipeline-verification) was verified from a clean clone. Next, document v1.0.
 
 | Release | Question | Deliverable |
 |---|---|---|
@@ -818,15 +818,52 @@ isolated stack.
 
 ### Phase 6 — Verify the complete pipeline
 
-- [ ] Start from a clean checkout and isolated Docker volumes. Run ingestion, transformation,
+- [x] Start from a clean checkout and isolated Docker volumes. Run ingestion, transformation,
   tests and dashboard restoration using the documented steps.
-- [ ] Repeat without source changes. Compare archive downloads, loaded periods, row counts
+- [x] Repeat without source changes. Compare archive downloads, loaded periods, row counts
   and dashboard results. Exercise a corrected revision and recovery after a failed check.
-- [ ] Record dataset dates, archive sizes, rows by layer, rejects, test outcomes, initial
+- [x] Record dataset dates, archive sizes, rows by layer, rejects, test outcomes, initial
   and repeat runtimes, and peak memory with the machine configuration and commit.
 
 **Done when** another run reproduces the results for the same inputs, and any differences
 caused by new SEC revisions can be traced to their source files.
+
+#### Pipeline verification
+
+Run on 2026-12-26 from a fresh clone of `536051a` with new passwords and empty volumes, following
+the README. Only Form D ran, because the dashboard does not use Form ADV. Docker images were
+partly cached. Machine: i9-14900HX, 32 GB RAM, Docker limited to 15.5 GB.
+
+**Source.** Seven SEC archives, 2025-Q1 to 2026-Q3, 24.6 MB in total. The newest was published on
+2026-10-07.
+
+| Layer | Rows |
+|---|---|
+| Bronze, 6 tables, 24.6 MB of Parquet | 824,393, with 0 rejected |
+| Staging: submissions, issuers, offerings | 104,845, 106,313 and 104,845 |
+| Marts: `fct_offering`, `dim_issuer` | 104,845 and 78,866 |
+
+| Run | `form_d_job` | `dbt_job` | Peak memory, all containers |
+|---|---|---|---|
+| First | 71 s | 23 s | 2.5 GB |
+| Repeat | 25 s | 23 s | 2.7 GB |
+
+Loading the dashboard took 8 s. Peak memory is the highest of repeated `docker stats` samples.
+
+- **Tests.** 48 of 49 dbt steps passed, with the known `form_d_unusual_values` warning. All 270
+  Python tests passed. All 614 dashboard results match Python over the raw text.
+- **Repeat.** Nothing was downloaded or loaded. Every `ops`, `bronze`, `staging` and `marts` table
+  and every dashboard result was identical.
+- **Failed check.** A test revision of 2026-Q3 had a filing without a primary issuer. `dbt_job`
+  failed on that test, and the marts and dashboard kept their previous contents.
+- **Corrected revision.** The next one removed a filing and changed one amount. `dbt_job` passed
+  and only 2026-Q3 results changed. The [row comparison](architecture.md#comparing-rows)
+  listed both changes, and the changed row led back to its archive, checksum and download run.
+- **Back to the original.** After replaying the SEC file, `staging`, `marts` and the dashboard were
+  identical to the first run.
+
+The two test revisions came from a local copy of the SEC page, through the normal job. Not
+covered: the daily schedules and a correction published by the SEC itself.
 
 ### Phase 7 — Document v1.0
 
