@@ -11,11 +11,11 @@ decision changes. Items marked *planned* are not built yet.
 
 ## Principles
 
-1. **Free and open source, one machine.** Everything runs in Docker within ~16 GB.
+1. **Free and open source, one machine.** The services run in Docker. The setup script uses Python 3.
 2. **The lake is the archive, Postgres is the warehouse.** All data after bronze lives in Postgres.
    The pipeline reads the lake for conversion and warehouse loading.
-3. **Every step is idempotent.** Data is written first, state last. A rerun after a failure
-   finishes the job; a rerun with nothing new changes nothing.
+3. **Repeatable loads.** Ingestion writes data before marking a step complete. Reruns skip
+   archived revisions and completed warehouse loads. dbt rebuilds its models on every run.
 4. **Never lose a row silently.** Malformed rows are quarantined; systematic breakage fails the run.
 5. **Type late.** Bronze is all text, exactly as upstream sent it. Typing and cleaning happen in staging.
 6. **Pin everything.** Exact versions for Python packages and Docker images.
@@ -48,11 +48,19 @@ flowchart LR
     bronze -->|manifest| ops
     ops -->|defines the tables| pgb
     bronze -->|Dagster load| pgb
-    pgb --> stg --> marts --> bi
+    pgb -->|Form D only| stg --> marts --> bi
 ```
 
-Dagster records runs and Postgres records committed changes.
-dbt runs inside Dagster through `dagster-dbt`.
+Dagster records runs and Postgres records committed changes. Both sources reach
+Postgres bronze. Only Form D continues through `dagster-dbt` to Superset.
+
+**What a reader can see during a refresh**
+
+- Each [bronze transaction](loading.md#atomic-period-loads) commits one source period
+  together with its audit rows. A run spanning several quarters can finish some and fail others.
+- The separate `dbt_job` rebuilds one model at a time. There is no single transaction
+  spanning ingestion, all dbt models and the dashboard. Check both jobs for failures.
+- Superset can cache chart results for an hour. Refresh the dashboard after a successful build.
 
 ## Layers and contracts
 
@@ -107,10 +115,10 @@ several models appear as observations or only in the run log. They still fail th
 
 | Mart | Grain | Key |
 |---|---|---|
-| `dim_issuer` | One company, including those never listed as primary issuer | `cik` |
+| `dim_issuer` | One issuer, including those never listed as primary | `cik` |
 | `fct_offering` | One filing, new notice or amendment | `accession_number` |
 
-- **Names change.** `dim_issuer` describes a company as in its newest filing. On the same day
+- **Names change.** `dim_issuer` describes an issuer as in its newest filing. On the same day
   the highest accession number wins. Older names stay in `stg_form_d__issuers`.
 - **One primary issuer.** `fct_offering.cik` is the primary issuer and `issuer_count` counts all
   of them. Issuers are grouped before the join, so amounts are never repeated. A filing with no
@@ -140,8 +148,8 @@ and dashboard. Measures are saved in the dataset, so every chart uses the same r
 | Median amount sold | New notices that report more than zero |
 | Nothing sold yet | Share of new notices that report zero |
 
-- **Zeros are shown apart.** About a quarter of new notices report nothing sold. For private
-  equity funds it is half, so a median that includes them would be $0.
+- **Zeros are shown apart.** From 2025-Q1 through 2026-Q3, 51% of new private equity
+  fund notices reported zero sold. Including those notices would make the median $0.
 - **Quarter** is the SEC data set the filing came in, not the quarter of the first sale.
 - **No stored password.** Superset connects as `bi_reader`, which reads only `marts`.
   `superset_config.py` adds the password from `.env` at connect time, so it is never saved
@@ -167,7 +175,7 @@ arrives. A warning never fails the run. Earlier results stay in the check's hist
 |---|---|---|---|
 | `form_adv` | `raw_form_adv` → `bronze_form_adv` → [`pg_bronze_form_adv`](loading.md#warehouse-assets) | `form_adv_job` | daily 06:00, off by default |
 | `form_d` | `raw_form_d` → `bronze_form_d` → [`pg_bronze_form_d`](loading.md#warehouse-assets) | `form_d_job` | daily 06:30, off by default |
-| `dbt` | one asset per [dbt model](#staging-models), depending on the `pg_bronze_*` assets | `dbt_job` | daily 07:00, off by default |
+| `dbt` | one asset per [dbt model](#staging-models), downstream of `pg_bronze_form_d` | `dbt_job` | daily 07:00, off by default |
 | `entity_resolution` *planned* | Splink clusters from staging | part of the transform job | after staging |
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
@@ -175,8 +183,7 @@ Daily checks are cheap: discovery downloads only revisions not yet in `ops.inges
 **Form D discovery.** A missing or unreadable catalogue stops the run. Each archive
 HEAD has its own retry budget. Transport errors, HTTP 429 and server errors get up
 to four attempts. A permanent failure or unusable marker is recorded against that
-file and quarter. In a three-file test, four failed attempts on the middle archive
-still required only one catalogue GET and one HEAD for each healthy neighbour.
+file and quarter. Successful lookups are retained while another archive retries.
 
 **Failures.** One bad file must not hold back the others. The download and bronze steps log it,
 continue, and list it as `failed` in their metadata. The last step of the job loads what it can,
@@ -196,10 +203,9 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 
 ## Data quality
 
-- **Form D revisions.** Compare the original [revision marker](loading.md)
-  on the HEAD and GET responses before reading the archive. This adds no request. Eight
-  simulated conflicts stopped before reading or publishing data. A live 2026-Q3 download
-  matched on Last-Modified and passed ZIP integrity checks (3,652,689 bytes).
+- **Form D revisions.** Compare the original [revision marker](loading.md#revision-history)
+  on the HEAD and GET responses before reading the archive. This adds no request.
+  See the [revision and retry checks](verification.md#form-d-revision-and-retry-checks).
 - **Ingestion:** archive size checked against the catalogue, zip integrity tested, reject gate
   (fails above 1% malformed with more than 20 rows, or at 50%). An ADV value that contains the
   start of another filing's row also fails the file, because an unclosed quote swallowed that row.
@@ -209,8 +215,9 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 
 ## Data model
 
-The core question: which private funds raise money, who advises them, and how big they are.
-[`dim_issuer` and `fct_offering`](#form-d-marts) are built. The rest is planned.
+The [two current marts](#form-d-marts) describe issuers and their Form D filings.
+The remaining tables below are planned. The next release will explore which funds
+connect to these filings and who advises them. See the [roadmap](roadmap.md).
 
 | Table | Grain | From |
 |---|---|---|

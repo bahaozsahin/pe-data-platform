@@ -1,34 +1,31 @@
 # Roadmap
 
-Two questions, answered one after the other.
-
-| Version | Question | Status |
+| Version | Goal | Status |
 |---|---|---|
 | v1.0 | How do new private offerings, and the amounts they report sold, vary by industry and fund type? | **Done** |
+| v1.0.1 | Improve recovery and verify the documented setup from an empty installation | In progress |
 | v1.1 | Which private funds are behind those filings, and who advises them? | Next |
 
 ## Done in v1.0
 
-- [x] Download and keep every version of the SEC's Form D and Form ADV files
+- [x] Archive each observed revision of the SEC's Form D and Form ADV files
 - [x] Load only what changed into Postgres, safely and repeatably
-- [x] Clean and test Form D with dbt, and build a company table and a filing table
+- [x] Clean and test Form D with dbt, and build an issuer table and a filing table
 - [x] Show the results in a Superset dashboard
 - [x] Prove it all [from a fresh clone](verification.md)
 
-Since then:
+## v1.0.1 reliability and release checks
 
-- [x] One bad file or a crashed run no longer holds up the others
-- [x] Isolate Form D archive lookups. The [discovery tests](../tests/test_discovery.py)
-  confirmed that a 404 took one attempt and a persistent 503 took four. Healthy
-  archives were looked up once each. The isolated suite passed 197 tests in 47.33 s.
-- [x] All Python packages and base images have fixed versions
-- [x] The whole Form ADV history since 2025 loads as well, ready for v1.1
-
-### Download verification after v1.0
-
-- [x] Check Form D revisions again when downloading. The [revision tests](../tests/test_download_revision.py)
-  rejected eight mismatches and verified recovery for both marker types. The isolated
-  suite passed 200 tests in 43.73 s. A live 2026-Q3 ZIP matched its discovery marker.
+- [x] Let healthy archives load when another file fails and bound the lifetime of crashed runs
+- [x] Pin Python dependencies and base images
+- [x] Load Form ADV history from 2025 into PostgreSQL bronze
+- [x] [Retry individual lookups and check revisions](verification.md#form-d-revision-and-retry-checks)
+  before accepting Form D downloads
+- [x] Review the quick start, analytical definitions and recovery instructions against a
+  [preliminary Form D run](verification.md#preliminary-form-d-run)
+- [ ] Verify the merged instructions from a fresh clone with empty storage. Reconcile both
+  sources, run dbt, check the dashboard and repeat the load. Record the tested commit,
+  timings, resource use and recovery results.
 
 ## Next: v1.1, private funds and advisers
 

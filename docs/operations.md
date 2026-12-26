@@ -15,6 +15,22 @@ Commands for running, checking and repairing the pipeline. Start with the
 
 ## Load new data
 
+For initial setup, follow [Try it](../README.md#try-it). Once the dashboard is installed,
+run these commands from the repository root to refresh Form D. Check each run for
+`RUN_SUCCESS` before continuing.
+
+```sh
+docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_d_job
+docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j dbt_job
+```
+
+Use **Refresh dashboard** in Superset to bypass cached results. Reimporting the
+dashboard overwrites local edits. The optional adviser load runs independently.
+
+```sh
+docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_adv_job
+```
+
 `form_adv_job` and `form_d_job` end by loading periods whose newest revision was never loaded
 into Postgres. [Restored older revisions](loading.md#warehouse-assets) stay until a newer
 one is published.

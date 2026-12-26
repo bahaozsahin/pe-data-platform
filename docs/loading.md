@@ -5,11 +5,12 @@ loader. Start with the [architecture](architecture.md) for the big picture.
 
 In short, for each month or quarter:
 
-1. **Download** the zip and keep it forever. A republished file is stored next to the old one.
+1. **Download** each unseen revision. Keep the previous ZIP when an archive is republished.
 2. **Convert** its tables to Parquet and record a checksum and row count for each.
 3. **Compare** those checksums with what Postgres already holds, and plan only the differences.
 4. **Create** any missing tables or columns.
-5. **Replace** the changed tables in one transaction. Readers see the old data or the new, never a mix.
+5. **Replace** rows for that period in the changed tables. A query sees either the old
+   or new state of the period. Other periods commit separately.
 6. **Record** what was written, and from which file, in that same transaction.
 
 ## Keep every version

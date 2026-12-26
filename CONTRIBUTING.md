@@ -13,8 +13,8 @@ Thanks for your interest! Questions, bug reports and fixes are all welcome.
 1. Start the project with the [quick start](README.md#try-it).
 2. Create a branch from `main`, named `<type>/<short-name>`. Types are `feat`, `fix`, `docs` and
    `chore`, for example `fix/empty-file-error`.
-3. Edit. `src/` and `tests/` are used directly by the running containers. After changing `dbt/` or a
-   Dockerfile, run `docker compose up -d --build`.
+3. The Dagster containers mount `src/` and `tests/`. After changing `dbt/`, dependencies or a
+   Dockerfile, run `docker compose --profile bi up -d --build` to rebuild the affected images.
 4. Run the checks below and open a pull request.
 
 ## Run the checks
@@ -24,17 +24,20 @@ docker compose exec dagster-webserver ruff check src tests
 docker compose exec dagster-webserver pytest -q tests
 ```
 
-This skips the tests that write to a database. To run those too, create a separate test database once:
+The default run skips database tests. Create the separate test database once per
+Postgres volume, then run the migration command whenever migrations change.
 
 ```sh
 docker compose exec postgres createdb -U postgres -O warehouse publication_test
 docker compose run --rm -e "DATABASE_URL=postgres://warehouse@postgres/publication_test?sslmode=disable&search_path=ops" migrate
 ```
 
-Then run:
+Run the database tests against `publication_test`. The dashboard export lives outside
+the Dagster image, so mount it read-only for its separate check.
 
 ```sh
 docker compose exec -e PUBLICATION_TEST_HOST=postgres dagster-webserver pytest -q tests
+docker compose run --rm --no-deps -v ./docker/superset/dashboards:/app/docker/superset/dashboards:ro dagster-webserver pytest -q tests/test_dashboards.py
 ```
 
 [CI](.github/workflows/ci.yml) runs all of this on every pull request, checks the migrations and
