@@ -43,6 +43,29 @@ def test_form_d_links():
     ]
 
 
+@pytest.mark.parametrize("discover", [sources.discover_adv, sources.discover_form_d])
+def test_file_lookup_retries_a_network_error_but_not_a_refusal(monkeypatch, discover):
+    page = '<a href="/files/2025q4_d.zip"></a>'
+    replies = [httpx.ConnectError("No address associated with hostname"), 503, 200, 200]
+
+    def send(transport, request):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        body = {"json": _catalogue()} if "adviserinfo" in request.url.host else {"text": page}
+        return httpx.Response(reply, headers={"etag": "abc"}, **body)
+
+    monkeypatch.setenv("SEC_USER_AGENT", "test test@example.com")
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    monkeypatch.setattr(discover.retry, "sleep", lambda seconds: None)
+    (file,) = discover(2025)
+    assert file.url.endswith(".zip")
+    replies[:] = [403, 200]
+    with pytest.raises(httpx.HTTPStatusError):
+        discover(2025)
+    assert replies == [200]
+
+
 def _form_d(**headers):
     return sources.form_d_file(
         "2025q4_d.zip", "2025-Q4", "https://www.sec.gov/", httpx.Headers(headers)
