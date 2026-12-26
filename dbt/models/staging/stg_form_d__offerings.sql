@@ -10,10 +10,10 @@ select
     {{ clean('FEDERALEXEMPTIONS_ITEMS_LIST') }} as federal_exemptions,
     {{ clean('SALE_DATE') }}::date as first_sale_date,
     -- Checkboxes are 'true' or blank, so blank means not checked.
-    {{ clean('YETTOOCCUR') }} is not null as is_first_sale_yet_to_occur,
-    {{ clean('ISEQUITYTYPE') }} is not null as offers_equity,
-    {{ clean('ISDEBTTYPE') }} is not null as offers_debt,
-    {{ clean('ISPOOLEDINVESTMENTFUNDTYPE') }} is not null as offers_fund_interests,
+    coalesce({{ clean('YETTOOCCUR') }}::boolean, false) as is_first_sale_yet_to_occur,
+    coalesce({{ clean('ISEQUITYTYPE') }}::boolean, false) as offers_equity,
+    coalesce({{ clean('ISDEBTTYPE') }}::boolean, false) as offers_debt,
+    coalesce({{ clean('ISPOOLEDINVESTMENTFUNDTYPE') }}::boolean, false) as offers_fund_interests,
     {{ clean('MORETHANONEYEAR') }}::boolean as is_longer_than_one_year,
     {{ clean('MINIMUMINVESTMENTACCEPTED') }}::numeric as minimum_investment,
     -- 'Indefinite' is an answer, not a number. Any other text fails the build.
