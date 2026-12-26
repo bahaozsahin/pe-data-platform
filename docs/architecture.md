@@ -86,7 +86,7 @@ destructive downgrade. The ledger timestamp records adoption on these installati
 Each SQL file runs in a transaction. Strict ordering rejects late additions with older
 version numbers. CI checks that merged migration files stay unchanged, applies the
 migrations twice, checks BI grants and exercises rollback. Correct deployed schema
-changes with new files. See the [migration commands](../README.md#warehouse-migrations).
+changes with new files. See the [migration commands](operations.md#warehouse-migrations).
 
 ### Bronze schema audit
 
@@ -99,7 +99,7 @@ load fails, so the ledger has no dependency on `ops.warehouse_load`.
 Each event references the exact published `ops.bronze_table` entry by source, filename,
 version and logical table. The target is `bronze.{source}__{table_name}`. The event
 records its own Dagster run ID, database timestamp and duration in milliseconds.
-[Join the event to its manifest](../README.md#audit-bronze-schema-changes) to recover
+[Join the event to its manifest](operations.md#audit-bronze-schema-changes) to recover
 the original inputs and distinguish the publishing run from the schema change.
 
 | Change type | Object name | Required JSON definition |
@@ -180,7 +180,7 @@ checks what is actually stored in bronze.
 
 When A writes rows and B and C reuse them, C's `physical_load_id` points directly to A.
 Keep A's `_source_file` and `_source_version` on those rows. The
-[current table view](../README.md#audit-warehouse-loads) exposes C as the confirming
+[current table view](operations.md#audit-warehouse-loads) exposes C as the confirming
 archive and A as the supplier. The view includes empty tables and omits removals.
 
 Both audit tables deny deletes, truncation and table-wide updates. The owner also
@@ -191,7 +191,7 @@ can still alter these protections.
 ### Bronze load planning
 
 The [planner](../src/pe_platform/warehouse/planner.py) exposes
-`dry_run(source, period, *, replay=None)` and a [JSON preview](../README.md#preview-a-bronze-load).
+`dry_run(source, period, *, replay=None)` and a [JSON preview](operations.md#preview-a-bronze-load).
 One read-only, repeatable-read transaction pairs the latest published lake revision
 or explicit filename and version with the current successful warehouse load for
 that source and period. A pending download cannot displace a published target.
@@ -320,7 +320,7 @@ The unscheduled [Dagster job](../src/pe_platform/assets/schema_prepare.py)
 `warehouse_schema_prepare_job` runs one operation, `prepare_bronze_schema`. Require
 one source and period, monthly for ADV and quarterly for Form D. Select a published
 revision by filename and version together or resolve the latest at launch.
-[Preview and apply](../README.md#prepare-postgresql-bronze-schemas) are separate
+[Preview and apply](operations.md#prepare-postgresql-bronze-schemas) are separate
 runs. Pin both fields to apply the revision observed in a preview.
 
 The default preview calls the read-only planner. A blocked schema fails the step
@@ -341,7 +341,7 @@ The unscheduled [warehouse job](../src/pe_platform/assets/warehouse_load.py)
 exposes `warehouse_bronze_load_job` with one op, `load_bronze_period`.
 Both manual jobs share [period and replay validation](../src/pe_platform/assets/common.py).
 Require a source and valid period. Omit both archive fields for latest or
-supply both for replay. Set `repair` for a [forced repair](#forced-repair) instead. The [default preview](../README.md#load-a-bronze-period)
+supply both for replay. Set `repair` for a [forced repair](#forced-repair) instead. The [default preview](operations.md#load-a-bronze-period)
 reads metadata only. A blocked schema fails the preview.
 
 Apply passes the Dagster run ID to the load manager. The op adds no retries.
@@ -679,7 +679,7 @@ follow the next section.
 
 **Decision:** do not add a request ID or automatic deduplication. Each load already
 commits its Dagster run ID with the data. After a crash,
-[look up the failed run](../README.md#check-a-load-after-a-crash) before repeating
+[look up the failed run](operations.md#check-a-load-after-a-crash) before repeating
 a replay or repair.
 
 Worker processes were killed just before and just after commit on synthetic data,
@@ -791,7 +791,7 @@ writes still generate WAL. Record an idle window separately. See the
 ### Comparing revisions
 
 The [comparison migration](../db/migrations/20261222191249_revision_comparisons.sql)
-adds two ordinary views over Postgres metadata. [Audit queries](../README.md#audit-revisions)
+adds two ordinary views over Postgres metadata. [Audit queries](operations.md#audit-revisions)
 need no lake reads or refresh job. Within each source and period, number **all** downloads
 oldest first, breaking ties by descending filename and version. This reverses the current
 lake view's order. A pending or incomplete predecessor remains visible. A reconstruction
@@ -891,7 +891,7 @@ describes observation by the platform. The SEC's publication chronology may diff
 ### Historical manifest backfill
 
 The manual [Dagster job](../src/pe_platform/assets/maintenance.py) defaults to a
-[dry run](../README.md#backfill-historical-manifests). It checks existing inventory
+[dry run](operations.md#backfill-historical-manifests). It checks existing inventory
 totals and selects only completed conversions without a table count. It never
 discovers remote files, calls the SEC or writes warehouse load history.
 
@@ -1018,10 +1018,10 @@ Grains and keys are confirmed against real data when each staging model is built
 
 1. Implement [transactional row loading, verification and benchmarks](roadmap.md#pr-4--checksum-driven-warehouse-loading), then connect Dagster assets. Done.
 2. [First real Form D run](roadmap.md#form-d-verification); confirm the page links and TSV parsing. Done.
-3. dbt project: staging models for the tables the marts need.
-4. Marts for the data model above, with tests.
+3. dbt project: staging models for the tables the marts need. Done for Form D.
+4. Marts for the data model above, with tests. Done for Form D.
 5. Splink entity resolution and `dim_entity`.
-6. Superset dashboards on `marts`.
+6. Superset dashboards on `marts`. The [first one](#fundraising-dashboard) is done.
 7. Later sources: CalPERS fund performance, BDC holdings.
 
 ## Out of scope
