@@ -160,9 +160,10 @@ row per company. Which industries file the most new offerings?
 
 ```sql
 SELECT industry_group, count(*) AS new_offerings,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY total_amount_sold) AS median_sold
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY total_amount_sold)
+           FILTER (WHERE total_amount_sold > 0) AS median_sold
 FROM marts.fct_offering
-WHERE NOT is_amendment AND total_amount_sold > 0
+WHERE NOT is_amendment
 GROUP BY industry_group
 ORDER BY new_offerings DESC;
 ```
