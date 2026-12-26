@@ -11,7 +11,7 @@ Commands for running, checking and repairing the pipeline. Start with the
 | Preview, load or replay a period | [Preview](#preview-a-bronze-load), [load](#load-a-bronze-period) |
 | See what changed | [Revisions](#audit-revisions), [schema](#audit-bronze-schema-changes), [loads](#audit-warehouse-loads), [filings](#compare-two-versions-of-a-quarter) |
 | Recover | [After a crash](#check-a-load-after-a-crash), [verify and repair](#verify-loaded-data) |
-| Upgrade an old installation | [Backfill](#backfill-historical-manifests) |
+| Upgrade an old installation | [From before v1.0](#upgrade-an-old-installation) |
 
 ## Load new data
 
@@ -37,30 +37,6 @@ The [dashboard import](../README.md#quick-start) replaces edits made in Superset
 Superset and replace the files in [`docker/superset/dashboards/`](../docker/superset/dashboards).
 See the [dashboard rules](architecture.md#fundraising-dashboard).
 
-## Backfill historical manifests
-
-For archives converted before revision-specific publication, launch
-`bronze_manifest_backfill_job` in Dagster. The default run lists eligible archives
-and total ZIP bytes without accessing the lake. New installations can skip this step.
-
-To reconstruct one month, use this Launchpad configuration.
-
-```yaml
-ops:
-  backfill_manifests:
-    config:
-      source: form_adv
-      period: "2026-01"
-      dry_run: false
-```
-
-Use `form_d` and a quarter such as `"2026-Q1"` for Form D. Omit `period` for all
-periods and `source` for both sources. Review the preview before setting `dry_run`
-to false. The job reads local ZIPs and retains old objects, so allow space for
-another copy of the converted data. Review `legacy_unverified` in the run log for
-tables without an independent comparison. Resolve discrepancies or wait for a
-busy writer, then rerun. Completed revisions are skipped.
-
 ## Warehouse migrations
 
 `docker compose up -d` runs dbmate after Postgres is healthy. Both Dagster services wait
@@ -80,7 +56,6 @@ docker compose run --rm migrate status
 If a migration fails, inspect `docker compose logs migrate`. Fix the cause and rerun
 `docker compose up -d`. Each migration uses its own transaction. Earlier successful
 migrations remain applied. Keep the volumes intact.
-Then [backfill](#backfill-historical-manifests) if the database had no `ops.schema_migrations` table before.
 
 To change the warehouse schema, generate a file and edit its SQL in
 [`db/migrations/`](../db/migrations/). Use the `warehouse` role's permissions and qualify
@@ -99,6 +74,14 @@ each version ran and which database role applied it, query the migration ledger.
 docker compose exec -T postgres psql -U warehouse -d warehouse \
   -c 'SELECT version, applied_at, applied_by FROM ops.schema_migrations ORDER BY version'
 ```
+
+## Upgrade an old installation
+
+Installations from before v1.0 need a one-time conversion that later versions no longer include.
+Until then, jobs stop with `Inconsistent bronze inventory`. Back up both volumes and run
+`git switch --detach 7579c79`. Follow the [migration](https://github.com/bahaozsahin/pe-data-platform/blob/7579c79/docs/operations.md#warehouse-migrations) and
+[backfill](https://github.com/bahaozsahin/pe-data-platform/blob/7579c79/docs/operations.md#backfill-historical-manifests) steps of that version, then switch
+back to `main` and run `docker compose up -d --build`.
 
 ## Audit bronze schema changes
 

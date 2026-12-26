@@ -52,7 +52,7 @@ when splitting a phase into PRs.
 - [x] **3B.1** [Publish every pending revision](architecture.md#revision-specific-publication)
   with its own Parquet and reject keys. Commit the inventory and completion together.
   Verify retries, overlapping runs and reader access to the previous revision during replacement.
-- [x] **3B.2** [Reconstruct historical manifests](architecture.md#historical-manifest-backfill)
+- [x] **3B.2** [Reconstruct historical manifests](https://github.com/bahaozsahin/pe-data-platform/blob/v1.0.0/docs/architecture.md#historical-manifest-backfill)
   from verified local ZIPs. Preserve original counts, timestamps and run IDs. Record the
   reconstruction separately. Verify recovery, reader visibility and a no-op rerun.
 - [x] **3C** Expose [revision comparisons](architecture.md#comparing-revisions) in

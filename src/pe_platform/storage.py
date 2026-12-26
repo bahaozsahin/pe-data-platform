@@ -56,30 +56,25 @@ def known_versions(source: str) -> dict[tuple[str, str], tuple[str | None, str |
     }
 
 
-def pending_bronze(source: str, *, backfill=False, period=None) -> list[dict]:
-    """Validate the selected inventory before returning live or legacy candidates."""
+def pending_bronze(source: str) -> list[dict]:
+    """Validate the source's inventory before returning the archives to convert."""
     with warehouse() as conn:
         inconsistent = conn.execute(
             """SELECT f.file_name, f.version FROM ops.ingestion_file f
                LEFT JOIN ops.bronze_table t USING (source, file_name, version)
-               WHERE f.source = %s AND (%s::text IS NULL OR f.period = %s)
+               WHERE f.source = %s
                GROUP BY f.source, f.file_name, f.version
                HAVING count(t.table_name) <> coalesce(f.bronze_table_count, 0)
+                 OR (f.bronze_at IS NOT NULL AND f.bronze_table_count IS NULL)
                  OR sum(t.row_count) <> f.bronze_rows
                  OR sum(t.rejected_rows) <> f.rejected_rows LIMIT 1""",
-            (source, period, period),
+            (source,),
         ).fetchone()
         if inconsistent:
-            raise ValueError(f"Inconsistent bronze inventory for {source}: {inconsistent}")
-        if backfill:
-            # Match current_bronze_revision so an older revision never appears first.
-            return conn.execute(
-                """SELECT * FROM ops.ingestion_file
-                   WHERE source = %s AND (%s::text IS NULL OR period = %s)
-                     AND bronze_at IS NOT NULL AND bronze_table_count IS NULL
-                   ORDER BY period, downloaded_at DESC, file_name, version""",
-                (source, period, period),
-            ).fetchall()
+            raise ValueError(
+                f"Inconsistent bronze inventory for {source}: {inconsistent}. If this installation "
+                "is older than v1.0, see 'Upgrade an old installation' in docs/operations.md"
+            )
         return conn.execute(
             """SELECT * FROM ops.ingestion_file WHERE source = %s AND bronze_at IS NULL
                ORDER BY period, downloaded_at, file_name, version""",
@@ -115,13 +110,6 @@ def publish_bronze(conn, record, entries, run_id):
     rows = sum(e["row_count"] for e in entries)
     rejected = sum(e["rejected_rows"] for e in entries)
     identity = record["source"], record["file_name"], record["version"]
-    backfill = record["bronze_at"] is not None
-    if backfill and (rows, rejected) != (record["bronze_rows"], record["rejected_rows"]):
-        raise ValueError(
-            f"Historical counts differ for {identity}: expected "
-            f"{record['bronze_rows']} accepted, {record['rejected_rows']} rejected, "
-            f"got {rows} accepted, {rejected} rejected"
-        )
     with conn.transaction():
         with conn.cursor() as cur:
             cur.executemany(
@@ -135,21 +123,12 @@ def publish_bronze(conn, record, entries, run_id):
                            %(checksum_version)s, %(manifest_origin)s, %(run_id)s)""",
                 entries,
             )
-        if backfill:
-            result = conn.execute(
-                """UPDATE ops.ingestion_file SET bronze_table_count = %s
-                   WHERE source = %s AND file_name = %s AND version = %s
-                     AND bronze_at IS NOT NULL AND bronze_table_count IS NULL
-                     AND bronze_rows = %s AND rejected_rows = %s""",
-                (len(entries), *identity, rows, rejected),
-            )
-        else:
-            result = conn.execute(
-                """UPDATE ops.ingestion_file
-                   SET bronze_at = clock_timestamp(), bronze_run_id = %s, bronze_table_count = %s,
-                       bronze_rows = %s, rejected_rows = %s
-                   WHERE source = %s AND file_name = %s AND version = %s AND bronze_at IS NULL""",
-                (run_id, len(entries), rows, rejected, *identity),
-            )
+        result = conn.execute(
+            """UPDATE ops.ingestion_file
+               SET bronze_at = clock_timestamp(), bronze_run_id = %s, bronze_table_count = %s,
+                   bronze_rows = %s, rejected_rows = %s
+               WHERE source = %s AND file_name = %s AND version = %s AND bronze_at IS NULL""",
+            (run_id, len(entries), rows, rejected, *identity),
+        )
         if result.rowcount != 1:
             raise RuntimeError("Archive state changed during bronze publication")

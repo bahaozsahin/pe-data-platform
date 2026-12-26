@@ -7,7 +7,7 @@ their contracts below are what to build to. Change this file when a decision cha
 
 1. **Free and open source, one machine.** Everything runs in Docker within ~16 GB.
 2. **The lake is the archive, Postgres is the warehouse.** All data after bronze lives in Postgres.
-   The pipeline reads the lake for conversion, reconstruction and warehouse loading.
+   The pipeline reads the lake for conversion and warehouse loading.
 3. **Every step is idempotent.** Data is written first, state last. A rerun after a failure
    finishes the job; a rerun with nothing new changes nothing.
 4. **Never lose a row silently.** Malformed rows are quarantined; systematic breakage fails the run.
@@ -53,10 +53,10 @@ dbt runs inside Dagster through `dagster-dbt`.
 | Layer | Where | Written by | Contract |
 |---|---|---|---|
 | raw | `raw/{source}/period={p}/version={v}/{file}` | `raw_form_*` assets | Byte-exact upstream zip. Never overwritten or deleted. One object per revision. |
-| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. Bytes that are not UTF-8 are read as cp1252. |
-| rejects | `rejects/` [revision paths](#revision-specific-publication) | Bronze assets and backfill | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
-| ops | `ops.ingestion_file` | Raw and bronze assets, backfill | One row per (source, file, version). Backfill sets only the manifest table count. |
-| ops | `ops.bronze_table` | Bronze assets and backfill | One manifest entry per published archive revision and logical table. |
+| bronze (lake) | `bronze/` [revision paths](#revision-specific-publication) | Bronze assets | One file per table and archive revision. All columns `string`, upstream names kept, plus `_source_file`, `_source_version`. Bytes that are not UTF-8 are read as cp1252. |
+| rejects | `rejects/` [revision paths](#revision-specific-publication) | Bronze assets | Rows whose field count does not match the header. Clean revisions leave earlier rejects intact. |
+| ops | `ops.ingestion_file` | Raw and bronze assets | One row per (source, file, version). |
+| ops | `ops.bronze_table` | Bronze assets | One manifest entry per published archive revision and logical table. |
 | ops | `ops.current_bronze_revision` | view | Most recently downloaded published archive per source and period, independent of warehouse load order. |
 | ops | `ops.warehouse_load` | [Period transaction](#atomic-period-loads) | One row per successful confirmation or replay. |
 | ops | `ops.warehouse_load_table` | [Load audit](#table-load-audit-and-physical-provenance) | One action per load and logical table, including removals. Records verified rows, writes and the physical supplier. |
@@ -350,8 +350,7 @@ asset and name each failed period with a safe error. Metadata reports periods
 loaded, load IDs, verified, copied and deleted rows, replaced and reused tables,
 downloaded files and elapsed time. Per-period figures are in the run log.
 
-Periods without published manifests are not pending. Run the
-[manifest backfill](#historical-manifest-backfill) for archives converted before manifests existed.
+Periods without published manifests are not pending.
 
 ### Staging models
 
@@ -693,8 +692,8 @@ The [comparison migration](../db/migrations/20261222191249_revision_comparisons.
 adds two ordinary views over Postgres metadata. [Audit queries](operations.md#audit-revisions)
 need no lake reads or refresh job. Within each source and period, number **all** downloads
 oldest first, breaking ties by descending filename and version. This reverses the current
-lake view's order. A pending or incomplete predecessor remains visible. A reconstruction
-or warehouse replay never reorders the downloads. Use the full archive key for identity.
+lake view's order. A pending or incomplete predecessor remains visible. A warehouse
+replay never reorders the downloads. Use the full archive key for identity.
 
 `ops.revision_history` shows both archive keys, raw paths, ZIP hashes, source modification,
 download and conversion times, row deltas and table counts by outcome. The latest download,
@@ -748,8 +747,8 @@ not touch the warehouse tables.
 The [manifest migration](../db/migrations/20261221093219_bronze_table_manifest.sql) keys
 each entry by `(source, file_name, version, table_name)`. The first three fields reference
 the archived ZIP. The entry retains its member name, ordered source headers, accepted and
-rejected counts, object keys, checksums, recording time and Dagster run ID. A reconstructed
-entry identifies the backfill run separately from the original conversion. The warehouse
+rejected counts, object keys, checksums, recording time and Dagster run ID. Entries with
+`manifest_origin='reconstructed'` come from the upgrade of an installation older than v1.0. The warehouse
 role has the same append-only grants here as on load history.
 
 ### Revision-specific publication
@@ -772,7 +771,7 @@ distinguishes three states in `ops.ingestion_file`.
 | Bronze completion | Table count | Action |
 |---|---|---|
 | NULL | NULL | Process every pending revision, including intermediate deliveries. |
-| Set | NULL | Preserve legacy period-only objects and original timestamps for the separate backfill. |
+| Set | NULL | Converted before v1.0. Stop with an error until it is [upgraded](operations.md#upgrade-an-old-installation). |
 | Set | Positive | Skip publication. Check manifest totals against recorded table, accepted and rejected counts. |
 
 A dedicated session takes a `bronze:{source}:{period}` advisory lock and rechecks the
@@ -786,33 +785,6 @@ commits. A failed run may leave unpublished objects. A retry can regenerate thes
 without changing any committed revision. Never infer publication from a bucket listing.
 When downloads tie, filename and version break the tie deterministically. This ordering
 describes observation by the platform. The SEC's publication chronology may differ.
-
-### Historical manifest backfill
-
-The manual [Dagster job](../src/pe_platform/assets/maintenance.py) defaults to a
-[dry run](operations.md#backfill-historical-manifests). It checks existing inventory
-totals and selects only completed conversions without a table count. It never
-discovers remote files, calls the SEC or writes warehouse load history.
-
-Process one archive at a time, newest download first within each period, following
-the current view's tie breakers. Try the live publisher's period lock and recheck
-completion under the lock. A busy lock or reconstruction failure stops that period.
-Continue independent periods, then fail the run so outstanding work is visible.
-Retrying skips committed revisions without lake access.
-
-Verify the archived ZIP, then apply the live parser, reject gate and checksum rules.
-Compare accepted and rejected totals separately against the original conversion.
-For legacy Parquet with matching file and version on every row, require identical
-ordered headers, row count and accepted content checksum. v1.0 garbled accents in files that mix
-UTF-8 and cp1252, so reread such text before comparing. Conflicting evidence blocks
-publication. Missing, empty, unattributed or other-revision files cannot corroborate
-the reconstructed values. Record these tables in the Dagster log. Legacy reject
-JSON lacks revision lineage, so only its original recorded total can be reconciled.
-
-Keep all period-only objects. Commit the reconstructed manifest and set only
-`bronze_table_count` on the archive in one transaction. Preserve the original
-conversion time, counts and run ID, including unknown values. Each new entry records
-`manifest_origin='reconstructed'`, the backfill run ID and its actual recording time.
 
 ### Checksum format v1
 
@@ -901,7 +873,6 @@ Grains and keys are confirmed against real data when each staging model is built
 | Validate selected Parquet files locally before the data transaction | A missing or corrupt input stops the load before row locks. COPY can read the exact files that passed validation. | The required compressed files exceed local scratch space or a single decoded table exceeds the memory budget. |
 | Replace changed table-periods with scoped DELETE and streaming COPY | Preserve duplicates and source text without assuming a business key. Reuse other tables without rewriting their lineage. | Measured costs of large corrections justify a finer grain with verified keys. |
 | Retain every published Parquet and reject revision | Stable object keys preserve the evidence for comparisons and recovery after an interrupted write. | Measured storage use warrants a retention policy. |
-| Reconstruct from verified ZIPs in a manual job | Period-only files may belong to a later revision. Operators can control the cost of replay and distinguish it from original processing. | Historical parser versions are needed for reproducibility. |
 | Postgres holds everything after bronze | One place to query, model and secure. Data size (millions of rows) fits easily. | Staging scans get too slow. |
 | dbmate for reviewed DDL, separate ledger for source-driven additions | Track infrastructure versions in Git and trace generated bronze objects to the triggering delivery even if the load fails. | Upstream evolution requires destructive changes. |
 | Check additive changes against committed history and the live catalog on every preview | Detect missing or untracked objects even when data checksums agree. Preserve columns for older periods and replays. | An explicit, audited repair or adoption process is introduced. |

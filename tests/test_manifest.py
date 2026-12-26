@@ -86,7 +86,6 @@ def test_manifest_preserves_headers_and_separates_revisions_and_archives():
             "folder/FUND.csv",
             ROWS.select(["name", "id"]),
             rejects,
-            origin="reconstructed",
             run_id="run1",
         )
 
@@ -95,7 +94,7 @@ def test_manifest_preserves_headers_and_separates_revisions_and_archives():
     assert first["member_name"] == "folder/FUND.csv"
     assert first["row_count"] == first["rejected_rows"] == 3
     assert first["rejects_sha256"] == manifest.rejects_sha256(REJECTS)
-    assert first["manifest_origin"] == "reconstructed" and first["run_id"] == "run1"
+    assert first["manifest_origin"] == "live" and first["run_id"] == "run1"
     part = "form_adv/fund/period=2026-01/version=v1/file=one.zip"
     assert first["parquet_key"] == f"bronze/{part}/data.parquet"
     assert first["rejects_key"] == f"rejects/{part}/rejects.json"
@@ -118,6 +117,5 @@ def test_invalid_source_schema_fails_before_hashing():
             "fund.csv",
             ROWS.rename_columns(["_source_file", "name"]),
             [],
-            origin="live",
             run_id="run",
         )

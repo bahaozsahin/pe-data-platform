@@ -20,7 +20,7 @@ def action(name, kind=LoadAction.INSERT, rows=ROWS):
     entry = manifest.build_manifest(
         {"source": "form_adv", "period": "2026-01",
          "file_name": REV.file_name, "version": REV.version},
-        name, "member.csv", rows, [], origin="live", run_id="run",
+        name, "member.csv", rows, [], run_id="run",
     )
     return TableAction(
         name, kind, ActionReason.INITIAL_LOAD, 0, len(rows), None,
