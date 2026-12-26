@@ -1,0 +1,12 @@
+pe_platform:
+  target: warehouse
+  outputs:
+    warehouse:
+      type: postgres
+      host: "{{ env_var('WAREHOUSE_HOST', 'postgres') }}"
+      port: 5432
+      dbname: "{{ env_var('WAREHOUSE_DB', 'warehouse') }}"
+      user: warehouse
+      password: "{{ env_var('WAREHOUSE_PASSWORD') }}"
+      schema: staging
+      threads: 4

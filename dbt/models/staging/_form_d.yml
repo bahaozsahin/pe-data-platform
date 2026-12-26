@@ -1,0 +1,123 @@
+version: 2
+
+sources:
+  - name: form_d
+    schema: bronze
+    config:
+      # All tables of a source are loaded by one Dagster asset.
+      meta: {dagster: {asset_key: [pg_bronze_form_d]}}
+    tables:
+      - name: formdsubmission
+        identifier: form_d__formdsubmission
+        columns:
+          - name: TESTORLIVE
+            quote: true
+            data_tests:
+              - accepted_values: {arguments: {values: [LIVE]}}
+      - name: issuers
+        identifier: form_d__issuers
+      - name: offering
+        identifier: form_d__offering
+
+models:
+  - name: stg_form_d__submissions
+    description: One row per Form D filing, new notices (D) and amendments (D/A).
+    columns:
+      - name: accession_number
+        data_tests:
+          - unique
+          - not_null
+          - relationships: {arguments: {to: ref('stg_form_d__offerings'), field: accession_number}}
+      - name: file_number
+        description: SEC file number. An amendment keeps the number of its notice.
+        data_tests: [not_null]
+      - name: filing_date
+        data_tests: [not_null]
+      - name: submission_type
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [D, D/A]}}
+
+  - name: stg_form_d__issuers
+    description: One row per issuer of a filing. The key is accession_number plus issuer_sequence.
+    columns:
+      - name: accession_number
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_form_d__submissions'), field: accession_number}}
+      - name: issuer_sequence
+        data_tests: [not_null]
+      - name: is_primary_issuer
+        data_tests: [not_null]
+      - name: cik
+        description: SEC company number, always 10 digits. One CIK can have several names.
+        data_tests: [not_null]
+      - name: entity_name
+        data_tests: [not_null]
+
+  - name: stg_form_d__offerings
+    description: >
+      One row per Form D filing with its reported amounts. An amendment restates the
+      totals of its notice, so do not add the two together.
+    columns:
+      - name: accession_number
+        data_tests:
+          - unique
+          - not_null
+          - relationships: {arguments: {to: ref('stg_form_d__submissions'), field: accession_number}}
+      - name: is_amendment
+        data_tests: [not_null]
+      - name: industry_group
+        data_tests: [not_null]
+      - name: investment_fund_type
+        description: Only set for pooled investment funds.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Hedge Fund, Private Equity Fund, Venture Capital Fund, Other Investment Fund]
+      - name: total_offering_amount
+        description: Null when the filer answered "Indefinite". See is_offering_amount_indefinite.
+      - name: total_amount_sold
+        description: Dollars sold so far. Zero is a reported zero.
+        data_tests: [not_null]
+
+unit_tests:
+  - name: submissions_trim_text_and_parse_dates
+    model: stg_form_d__submissions
+    given:
+      - input: source('form_d', 'formdsubmission')
+        rows:
+          - {ACCESSIONNUMBER: 0000000001-25-000001, FILE_NUM: "021-000001               ", FILING_DATE: 02-JAN-2025, SIC_CODE: "0100", SUBMISSIONTYPE: D}
+          - {ACCESSIONNUMBER: 0000000001-25-000002, FILE_NUM: "021-00002-1A             ", FILING_DATE: 31-MAR-2025, SIC_CODE: "", SUBMISSIONTYPE: D/A}
+    expect:
+      rows:
+        - {accession_number: 0000000001-25-000001, file_number: 021-000001, filing_date: 2025-01-02, sic_code: "0100"}
+        - {accession_number: 0000000001-25-000002, file_number: 021-00002-1A, filing_date: 2025-03-31, sic_code: null}
+
+  - name: issuers_pad_short_ciks_only
+    model: stg_form_d__issuers
+    given:
+      - input: source('form_d', 'issuers')
+        rows:
+          - {ACCESSIONNUMBER: a, ISSUER_SEQ_KEY: "101", IS_PRIMARYISSUER_FLAG: "YES", CIK: "2062005", YEAROFINC_VALUE_ENTERED: "2024"}
+          - {ACCESSIONNUMBER: a, ISSUER_SEQ_KEY: "102", IS_PRIMARYISSUER_FLAG: "NO", CIK: "0001234567", YEAROFINC_VALUE_ENTERED: ""}
+          - {ACCESSIONNUMBER: a, ISSUER_SEQ_KEY: "103", IS_PRIMARYISSUER_FLAG: "NO", CIK: "12345678901", YEAROFINC_VALUE_ENTERED: ""}
+    expect:
+      rows:
+        - {issuer_sequence: 101, is_primary_issuer: true, cik: "0002062005", incorporation_year: 2024}
+        - {issuer_sequence: 102, is_primary_issuer: false, cik: "0001234567", incorporation_year: null}
+        - {issuer_sequence: 103, is_primary_issuer: false, cik: "12345678901", incorporation_year: null}
+
+  - name: offerings_separate_zero_blank_and_indefinite
+    model: stg_form_d__offerings
+    given:
+      - input: source('form_d', 'offering')
+        rows:
+          - {ACCESSIONNUMBER: a, TOTALOFFERINGAMOUNT: Indefinite, TOTALAMOUNTSOLD: "0", TOTALREMAINING: Indefinite, SALE_DATE: "", YETTOOCCUR: "true", IS40ACT: ""}
+          - {ACCESSIONNUMBER: b, TOTALOFFERINGAMOUNT: "591313309035", TOTALAMOUNTSOLD: "100", TOTALREMAINING: "0", SALE_DATE: "2025-01-02", YETTOOCCUR: "false", IS40ACT: "false"}
+          - {ACCESSIONNUMBER: c, TOTALOFFERINGAMOUNT: "", TOTALAMOUNTSOLD: "", TOTALREMAINING: "", SALE_DATE: "", YETTOOCCUR: "", IS40ACT: "true"}
+    expect:
+      rows:
+        - {accession_number: a, is_offering_amount_indefinite: true, total_offering_amount: null, total_amount_sold: 0, total_remaining: null, first_sale_date: null, is_first_sale_yet_to_occur: true, is_40_act_fund: null}
+        - {accession_number: b, is_offering_amount_indefinite: false, total_offering_amount: 591313309035, total_amount_sold: 100, total_remaining: 0, first_sale_date: 2025-01-02, is_first_sale_yet_to_occur: false, is_40_act_fund: false}
+        - {accession_number: c, is_offering_amount_indefinite: false, total_offering_amount: null, total_amount_sold: null, total_remaining: null, first_sale_date: null, is_first_sale_yet_to_occur: false, is_40_act_fund: true}

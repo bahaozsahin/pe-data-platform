@@ -18,7 +18,7 @@ flowchart LR
     marts --> bi["Superset"]
 
     classDef planned stroke-dasharray: 5 5
-    class stg,marts planned
+    class marts planned
 ```
 
 Dagster loaded **5,119,064 Form ADV rows into 101 PostgreSQL tables** from
@@ -26,7 +26,8 @@ Dagster loaded **5,119,064 Form ADV rows into 101 PostgreSQL tables** from
 All 1,111 table-period checksums matched the published data. Repeating the loads
 downloaded no files and rewrote no rows. In a separate [synthetic correction](docs/roadmap.md#atomic-load-verification),
 the loader replaced one table-period and reused 19. The Form ADV and Form D
-jobs load new revisions into Postgres. The dashed layers are planned.
+jobs load new revisions into Postgres, and dbt turns Form D into typed staging tables.
+The dashed layers are planned.
 
 ## Run
 
@@ -54,6 +55,14 @@ Form D comes from sec.gov, which asks automated clients for a contact. Set
 `SEC_USER_AGENT=<app name> <your email>` in `.env`, then run `docker compose up -d`.
 
 Tests: `docker compose exec dagster-webserver pytest tests`
+
+## Build staging tables
+
+`dbt_job` builds typed Form D tables in `staging` and tests them. Run `form_d_job` first.
+The models are in [`dbt/`](dbt/models/staging). See the [staging rules](docs/architecture.md#staging-models).
+
+The dbt project is part of the image. After changing it or pulling a new version, run
+`docker compose up -d --build`.
 
 ## Backfill historical manifests
 
