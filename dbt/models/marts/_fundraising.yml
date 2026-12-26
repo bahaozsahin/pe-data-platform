@@ -7,9 +7,23 @@ models:
       newest filing. Includes companies that were never the primary issuer.
     columns:
       - name: cik
+        description: SEC company number, always 10 digits. The key of this table.
         data_tests: [unique, not_null]
       - name: entity_name
+        description: Name in the newest filing. Older names stay in stg_form_d__issuers.
         data_tests: [not_null]
+      - name: entity_type
+        description: Legal form as reported, for example Limited Partnership or Corporation.
+      - name: jurisdiction
+        description: State or country where the issuer was formed.
+      - name: city
+        description: City of the issuer's address.
+      - name: state_or_country_code
+        description: SEC code for the state or country of the address, for example TX.
+      - name: state_or_country
+        description: Name of the state or country of the address, for example TEXAS.
+      - name: newest_filing_date
+        description: When the SEC received the filing that supplied this row.
       - name: newest_accession_number
         description: The filing that supplied this row.
         data_tests: [not_null]
@@ -20,28 +34,53 @@ models:
       amendment restates the totals of its offering, so adding it counts the money twice.
     columns:
       - name: accession_number
+        description: The SEC's number for the filing. The key of this table.
         data_tests: [unique, not_null]
+      - name: file_number
+        description: SEC file number of the offering. An amendment keeps the number of its notice.
       - name: cik
         description: The primary issuer. Every filing has exactly one.
         data_tests:
           - not_null
           - relationships: {arguments: {to: ref('dim_issuer'), field: cik}}
+      - name: issuer_count
+        description: All issuers named in the filing, including the primary one.
       - name: submission_type
+        description: D for a new notice, D/A for an amendment.
         data_tests:
           - not_null
           - accepted_values: {arguments: {values: [D, D/A]}}
       - name: is_amendment
+        description: Whether the filing updates an earlier notice.
         data_tests: [not_null]
+      - name: previous_accession_number
+        description: The filing that an amendment updates. Null for new notices.
       - name: filing_date
         description: When the SEC received the filing. Use it for activity over time.
         data_tests: [not_null]
       - name: first_sale_date
         description: When the offering first sold, often long before the filing. Null if not yet.
+      - name: is_first_sale_yet_to_occur
+        description: Whether the filer said that nothing had been sold yet.
+      - name: industry_group
+        description: Industry as the filer reported it.
+      - name: investment_fund_type
+        description: Hedge, private equity, venture capital or other fund. Null outside pooled funds.
+      - name: total_offering_amount
+        description: Null when the filer answered "Indefinite".
+      - name: is_offering_amount_indefinite
+        description: Whether the filer gave no fixed size for the offering.
       - name: total_amount_sold
         description: Dollars sold since the offering began, not during the quarter.
         data_tests: [not_null]
-      - name: total_offering_amount
-        description: Null when the filer answered "Indefinite".
+      - name: total_remaining
+        description: Dollars still to be sold. Null when the filer answered "Indefinite".
+      - name: minimum_investment
+        description: Smallest amount accepted from an outside investor, in dollars.
+      - name: investor_count
+        description: Investors who had already invested when the filing was made.
+      - name: source_period
+        description: Quarter of the SEC file that held the filing, for example 2026-Q3.
 
 unit_tests:
   - name: newest_filing_names_the_issuer

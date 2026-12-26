@@ -73,6 +73,10 @@ command and error message. Remove credentials and personal details before sharin
 The dbt project is part of the image. After changing it or pulling a new version, run
 `docker compose up -d --build`.
 
+The [table documentation](https://bahaozsahin.github.io/pe-data-platform/) is rebuilt from the model
+files when a change to them reaches `main`. The [Pages workflow](../.github/workflows/pages.yml) needs no
+database, so the site lists the columns described in the YAML files, without their types.
+
 Each run also records rows, missing values and the newest quarter in the `source_periods`
 check of each staging table. It [warns about unusual values](architecture.md#source-period-tracking)
 and never blocks a build.
