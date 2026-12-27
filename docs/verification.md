@@ -243,6 +243,19 @@ The link to Form D was added and checked the same day, on a copy of the same dat
   linked pairs, the first five letters of the fund's name and the issuer's name are the same.
 - **Without Form D** the job built every other table and failed on the link, as [documented](operations.md#add-form-adv).
 
+## Private funds dashboard
+
+On 2026-12-27 a separate Python script recomputed the dashboard from the 30 original SEC archives, without
+the project's parser or dbt. A browser then used each filter, and the script compared what every chart received:
+
+| Checked | Result |
+|---|---|
+| 14 views: no filter, each fund type, each adviser type, funds that invest in others or not, one adviser, and three filters together | 5,109 figures compared, all equal |
+| Import without Form ADV | The import works and the fundraising dashboard is unaffected. The new one shows errors until Form ADV is loaded. |
+| Ten large queries at once, five times | 41 of 50 failed with 64 MB of shared memory, none with 256 MB |
+
+The adviser filter was tested with one adviser that has linked offerings.
+
 ## Daily schedules
 
 The three schedules that existed then were turned on in a test copy, with their start times moved

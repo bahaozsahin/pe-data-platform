@@ -1,0 +1,170 @@
+table_name: fund_offerings
+main_dttm_col: notice_filing_date
+currency_code_column: null
+description: One row per new fund offering on Form D and each fund linked to it. Offerings
+  without a link have one row. Count distinct file numbers, and never add up amounts.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: marts
+sql: |-
+  SELECT o.file_number, i.entity_name AS issuer, o.investment_fund_type, o.notice_filing_date,
+         to_char(o.notice_filing_date, 'YYYY-"Q"Q') AS quarter_filed, o.total_amount_sold,
+         b.fund_id, f.fund_name, a.legal_name AS adviser
+  FROM marts.fct_offering o
+  JOIN marts.dim_issuer i USING (cik)
+  LEFT JOIN marts.bridge_fund_offering b USING (file_number)
+  LEFT JOIN marts.dim_private_fund f USING (fund_id)
+  LEFT JOIN marts.fct_fund_snapshot s ON s.fund_id = f.fund_id AND s.filing_id = f.newest_filing_id
+  LEFT JOIN marts.dim_adviser a USING (crd_number)
+  WHERE o.notice_accession_number IS NOT NULL AND o.investment_fund_type IS NOT NULL
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 31651289-bd3f-5c84-bf4f-611ad84370a8
+metrics:
+- metric_name: offerings
+  verbose_name: New fund offerings
+  metric_type: null
+  expression: COUNT(DISTINCT file_number)
+  description: Offerings by funds that started on Form D since 2025.
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: percent_linked
+  verbose_name: Linked to an adviser
+  metric_type: null
+  expression: 1.0 * COUNT(DISTINCT file_number) FILTER (WHERE fund_id IS NOT NULL)
+    / NULLIF(COUNT(DISTINCT file_number), 0)
+  description: Share of new fund offerings whose number a fund reports on Form ADV.
+  d3format: .0%
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: quarter_filed
+  verbose_name: Quarter filed
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: investment_fund_type
+  verbose_name: Fund type on Form D
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: adviser
+  verbose_name: Adviser
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: fund_name
+  verbose_name: Fund
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: issuer
+  verbose_name: Issuer
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: notice_filing_date
+  verbose_name: First filed
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: total_amount_sold
+  verbose_name: Amount sold
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: file_number
+  verbose_name: File number
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: fund_id
+  verbose_name: Fund ID
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 376c009a-8fc7-55fb-b311-0ed58519f55a

@@ -1,0 +1,186 @@
+table_name: current_funds
+main_dttm_col: filing_date
+currency_code_column: null
+description: One row per private fund in the newest Form ADV filing of its adviser.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: marts
+sql: |-
+  SELECT s.fund_id, f.fund_name, f.fund_type, s.crd_number, a.legal_name AS adviser, a.adviser_type,
+         s.gross_asset_value, s.filing_date,
+         CASE WHEN f.is_feeder_fund OR f.is_fund_of_funds THEN 'Yes' ELSE 'No' END AS invests_in_funds
+  FROM marts.fct_fund_snapshot s
+  JOIN marts.dim_private_fund f USING (fund_id)
+  JOIN marts.dim_adviser a USING (crd_number)
+  WHERE s.is_current
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: acdac5be-d7d1-53f6-93b1-90400d98c658
+metrics:
+- metric_name: funds
+  verbose_name: Funds
+  metric_type: null
+  expression: COUNT(*)
+  description: Private funds in the newest filing of their adviser.
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: advisers
+  verbose_name: Advisers
+  metric_type: null
+  expression: COUNT(DISTINCT crd_number)
+  description: Different advisers that list these funds.
+  d3format: ',d'
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: gross_assets
+  verbose_name: Gross assets
+  metric_type: null
+  expression: SUM(gross_asset_value)
+  description: Before debts. Money that one fund puts into another counts twice.
+  d3format: SMART_NUMBER
+  currency: &id001
+    symbol: USD
+    symbolPosition: prefix
+  extra: null
+  warning_text: null
+- metric_name: median_fund
+  verbose_name: Median fund
+  metric_type: null
+  expression: PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY gross_asset_value) FILTER
+    (WHERE gross_asset_value > 0)
+  description: Gross assets of the middle fund, among funds that report any.
+  d3format: SMART_NUMBER
+  currency: *id001
+  extra: null
+  warning_text: null
+columns:
+- column_name: fund_type
+  verbose_name: Fund type
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: adviser
+  verbose_name: Adviser
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: adviser_type
+  verbose_name: Adviser type
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: invests_in_funds
+  verbose_name: Invests in other funds
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: crd_number
+  verbose_name: CRD number
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: fund_name
+  verbose_name: Fund
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: fund_id
+  verbose_name: Fund ID
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: gross_asset_value
+  verbose_name: Gross assets
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: filing_date
+  verbose_name: Reported on
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 376c009a-8fc7-55fb-b311-0ed58519f55a

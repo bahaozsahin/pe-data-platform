@@ -4,7 +4,7 @@ How the platform is put together and why. Read this before adding to it, and upd
 decision changes. Items marked *planned* are not built yet.
 
 - [Principles](#principles), [flow](#flow) and [layers](#layers-and-contracts)
-- The models: [staging](#staging-models), marts for [Form D](#form-d-marts) and [Form ADV](#form-adv-marts), [dashboard](#fundraising-dashboard)
+- The models: [staging](#staging-models), marts for [Form D](#form-d-marts) and [Form ADV](#form-adv-marts), dashboards for [fundraising](#fundraising-dashboard) and [private funds](#private-funds-dashboard)
 - [Orchestration](#orchestration), [data quality](#data-quality) and [migrations](#warehouse-migrations)
 - [Decisions](#decisions): why each choice was made and when to revisit it
 - [How loading works](loading.md): versions, checksums, transactions and recovery in detail
@@ -48,11 +48,11 @@ flowchart LR
     bronze -->|manifest| ops
     ops -->|defines the tables| pgb
     bronze -->|Dagster load| pgb
-    pgb --> stg --> marts -->|Form D only| bi
+    pgb --> stg --> marts --> bi
 ```
 
 Dagster records runs and Postgres records committed changes. Both sources reach
-Postgres bronze and continue through `dagster-dbt` to the marts. The dashboard shows only Form D.
+Postgres bronze and continue through `dagster-dbt` to the marts. Superset has one dashboard for each.
 
 **What a reader can see during a refresh**
 
@@ -210,8 +210,8 @@ Every number between the first and last loaded notice was found. The numbers wit
 
 ### Fundraising dashboard
 
-The Superset export in `docker/superset/dashboards/` holds the connection, dataset, charts
-and dashboard. Measures are saved in the dataset, so every chart uses the same rule:
+The Superset export in `docker/superset/dashboards/` holds the connection, datasets, charts
+and dashboards. Measures are saved in the dataset, so every chart uses the same rule:
 
 | Dashboard measure | Filings |
 |---|---|
@@ -225,6 +225,25 @@ and dashboard. Measures are saved in the dataset, so every chart uses the same r
 - **No stored password.** Superset connects as `bi_reader`, which reads only `marts`.
   `superset_config.py` adds the password from `.env` at connect time, so it is never saved
   in Superset or in an export.
+
+### Private funds dashboard
+
+It has two datasets, each a query on the marts:
+
+| Dataset | One row per | Used for |
+|---|---|---|
+| `current_funds` | Fund in the newest filing of its adviser | Funds, advisers, gross assets, median fund |
+| `fund_offerings` | New fund offering and each fund linked to it | Share linked, newest linked offerings |
+
+- **Gross assets count some money twice**, because funds invest in other funds. Leaving out feeder funds
+  and funds of funds with the **Invests in other funds** filter lowers the total from $38.9 trillion to $32.5 trillion.
+- **Median fund** covers funds that report more than zero, like the median on the other dashboard.
+- **Offerings are counted by file number**, so one shared by several funds counts once. No measure adds up
+  offering amounts.
+- **Filters** apply to the fund charts. Only **Adviser** also filters the linked offerings. The two shares stay whole,
+  because an offering without a link has no adviser to filter by.
+- **Shared memory.** The charts query the database at the same time. In a test with ten queries at once, 41 of
+  50 failed with Docker's default of 64 MB and none with the 256 MB set in `docker-compose.yml`.
 
 ### Source period tracking
 

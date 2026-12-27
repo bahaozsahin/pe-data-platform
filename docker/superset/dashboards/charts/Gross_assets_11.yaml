@@ -1,0 +1,22 @@
+slice_name: Gross assets
+description: Before debts. Money that one fund puts into another counts twice.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: gross_assets
+  y_axis_format: SMART_NUMBER
+  subheader: Borrowed money included
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  currency_format:
+    symbol: USD
+    symbolPosition: prefix
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 70f8ce64-6929-55d8-ae9b-9f3c91620f82
+version: 1.0.0
+dataset_uuid: acdac5be-d7d1-53f6-93b1-90400d98c658

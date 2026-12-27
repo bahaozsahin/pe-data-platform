@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -7,14 +8,26 @@ ROOT = Path(__file__).parents[1]
 EXPORT = ROOT / "docker/superset/dashboards"
 
 
+def load(path):
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
 @pytest.mark.skipif(not EXPORT.exists(), reason="docker/ is not part of the Dagster image")
 def test_export_has_no_password_and_uses_mart_columns():
     (database,) = (EXPORT / "databases").glob("*.yaml")
-    uri = yaml.safe_load(database.read_text(encoding="utf-8"))["sqlalchemy_uri"]
-    assert uri == "postgresql+psycopg2://bi_reader@postgres:5432/warehouse"
+    assert load(database)["sqlalchemy_uri"] == "postgresql+psycopg2://bi_reader@postgres:5432/warehouse"
 
-    (dataset,) = (EXPORT / "datasets/warehouse").glob("*.yaml")
-    columns = yaml.safe_load(dataset.read_text(encoding="utf-8"))["columns"]
-    mart = (ROOT / "dbt/models/marts/fct_filing.sql").read_text(encoding="utf-8")
-    assert not [c["column_name"] for c in columns
-                if not c["expression"] and c["column_name"] not in mart]
+    def mart(name):
+        return (ROOT / f"dbt/models/marts/{name}.sql").read_text(encoding="utf-8")
+
+    datasets = [load(p) for p in (EXPORT / "datasets/warehouse").glob("*.yaml")]
+    assert datasets
+    for dataset in datasets:
+        sql = dataset["sql"]
+        source = sql or mart(dataset["table_name"])
+        assert not [c["column_name"] for c in dataset["columns"]
+                    if not c["expression"] and c["column_name"] not in source]
+        # A dataset with its own SQL must also use columns that the marts have.
+        tables = {alias: mart(name) for name, alias in re.findall(r"marts\.(\w+) (\w+)", sql or "")}
+        assert not [f"{alias}.{column}" for alias, column in re.findall(r"\b([a-z])\.(\w+)", sql or "")
+                    if column not in tables[alias]]

@@ -1,0 +1,19 @@
+slice_name: Private funds
+description: Funds in the newest Form ADV filing of their adviser.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: funds
+  y_axis_format: ',d'
+  subheader: Listed by their adviser
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: b3d8b574-59d8-5861-8322-dcb52f2343e0
+version: 1.0.0
+dataset_uuid: acdac5be-d7d1-53f6-93b1-90400d98c658

@@ -47,7 +47,7 @@ those funds list the number of their Form D filing, which connects the two sourc
 
 **Show it**
 
-- [ ] Add a dashboard for advisers, fund assets and linked filings, including how complete the links are
+- [x] Add [a dashboard](architecture.md#private-funds-dashboard) for advisers, fund assets and linked filings, including how complete the links are
 
 The finished and planned tables are in the [data model](architecture.md#data-model).
 
