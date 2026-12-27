@@ -5,9 +5,10 @@
 **Half of new private equity fund offerings reported no sales when they filed with the SEC.**
 
 Companies and funds that raise money privately report it to the SEC on
-[Form D](https://www.sec.gov/dera/data/form-d). This project downloads those filings, loads and tests
-them, and turns 65,550 new offerings into a dashboard. It runs on one computer with Docker and uses
-only open-source tools.
+[Form D](https://www.sec.gov/dera/data/form-d). The firms that manage private funds describe them on
+[Form ADV](https://adviserinfo.sec.gov/adv). This project downloads both, tests them and turns them
+into tables you can query: 65,550 new offerings, shown in a dashboard, and 129,002 private funds. It
+runs on one computer with Docker and uses only open-source tools.
 
 ![Dashboard with filings per quarter, median amount sold and a table by fund type](docs/images/fundraising-dashboard.png)
 
@@ -34,13 +35,13 @@ only open-source tools.
 
 New offerings filed from 2025-Q1 through 2026-Q3, as loaded on 26 December 2026:
 
-| Who is raising | New offerings | Median amount sold | Nothing sold yet |
+| Who is raising | Nothing sold yet | Median sold | New offerings |
 |---|---:|---:|---:|
-| Companies and others (not a pooled fund) | 30,350 | $1.50M | 19% |
-| Venture capital funds | 14,695 | $441k | 17% |
-| Private equity funds | 9,919 | $5.51M | **51%** |
-| Other investment funds | 7,470 | $5.00M | 34% |
-| Hedge funds | 3,116 | $20.0M | 39% |
+| Private equity funds | **51%** | $5.51M | 9,919 |
+| Hedge funds | 39% | $20.0M | 3,116 |
+| Other investment funds | 34% | $5.00M | 7,470 |
+| Companies and others | 19% | $1.50M | 30,350 |
+| Venture capital funds | 17% | $441k | 14,695 |
 
 The median covers only offerings that reported a sale. Read the amounts with care:
 
@@ -49,28 +50,36 @@ The median covers only offerings that reported a sale. Read the amounts with car
   which can be years before the filing.
 - **Not every private deal is here.** Some offerings never file a Form D, and the data starts in 2025.
 
+**Who manages the money?** By November 2026, 12,761 advisers listed 129,002 private funds with
+$38.9 trillion in gross assets. That includes borrowed money, and money that one fund puts into
+another counts twice.
+
 [Explore the data](docs/explore.md) has example queries, and follows one number back to the SEC's own page.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    sec["SEC website<br>zip files"] -->|"Python<br>downloads"| raw
+    sec["SEC website<br>zip files"]
     subgraph lake["Archive · SeaweedFS"]
-        raw["Original zips"] -->|"PyArrow<br>converts"| parquet["Parquet files"]
+        direction TB
+        raw["Original zips"] -->|"PyArrow converts"| parquet["Parquet files"]
     end
     subgraph pg["Database · Postgres"]
-        bronze["bronze<br>the SEC's text, unchanged"] -->|"dbt<br>cleans and tests"| staging["staging<br>dates, numbers, clean IDs"]
-        staging -->|"dbt<br>models"| marts["marts<br>filings, offerings, issuers,<br>advisers, funds"]
+        direction TB
+        bronze["bronze<br>the SEC's text, unchanged"] -->|"dbt cleans and tests"| staging["staging<br>dates, numbers, clean IDs"]
+        staging -->|"dbt models"| marts["marts<br>facts and dimensions"]
     end
-    parquet -->|"Python loads<br>what changed"| bronze
-    marts --> dash["Dashboard · Superset"]
+    dash["Dashboard<br>Superset"]
+    sec -->|"Python<br>downloads"| lake
+    lake -->|"Python loads<br>what changed"| pg
+    pg --> dash
 ```
 
-The layers follow the medallion pattern: `bronze` is bronze, `staging` is silver and `marts` is gold.
-The last two use dbt's usual names.
+These are the bronze, silver and gold layers of the medallion pattern. Silver is called `staging` and
+gold is called `marts`, as usual in dbt.
 
-Dagster runs these steps and shows how each table is built:
+Dagster runs these steps and shows how each table is built. This is the Form D part:
 
 ![Dagster lineage from the raw Form D files to the final tables, with all checks passed](docs/images/dagster-lineage.png)
 
@@ -127,8 +136,8 @@ erDiagram
     }
 ```
 
-**Form ADV: who manages the money.** Investment advisers describe themselves and their private funds
-on [Form ADV](https://adviserinfo.sec.gov/adv). A snapshot is what one filing says about one fund:
+**Form ADV: who manages the money.** An adviser is a firm that manages investments. A snapshot is what
+one of its filings says about one fund:
 
 ```mermaid
 erDiagram
@@ -158,13 +167,12 @@ erDiagram
     }
 ```
 
-By November 2026, 12,761 advisers listed 129,002 private funds with $38.9 trillion in gross assets.
-That includes borrowed money, and money that one fund puts into another counts twice.
+Form ADV is [an optional download](docs/operations.md#add-form-adv) of 10 million rows, and the
+dashboard does not show it yet. Linking its funds to their Form D filings is
+[the next step](docs/roadmap.md). The [architecture](docs/architecture.md#models) explains when to use
+which table.
 
-This source is [an optional download](docs/operations.md#add-form-adv) of 10 million rows. Linking its
-funds to their Form D filings is [the next step](docs/roadmap.md).
-
-The [architecture](docs/architecture.md#models) explains when to use which table.
+### Why these tools
 
 | Tool | Why this one |
 |---|---|
@@ -189,6 +197,7 @@ Compose. The containers peaked at about 3 GB of memory with Form D and 4 GB with
 Allow extra for the build and your operating system.
 
 **1. Get the code and create your settings.** The script writes a `.env` file with random passwords.
+On macOS and Linux the command may be `python3`.
 
 ```sh
 git clone https://github.com/bahaozsahin/pe-data-platform.git
@@ -219,6 +228,8 @@ docker compose exec dagster-webserver dagster job execute -m pe_platform.definit
 docker compose exec superset superset import-directory -o /app/dashboards
 ```
 
+In Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front of the last command.
+
 **5. Look around.** These are reachable only from your own computer.
 
 | Open | To see | Sign in |
@@ -243,6 +254,9 @@ and empty storage:
 | Did everything load? | 11.1 million rows in 107 tables. Checksums recalculated from Postgres matched. 119 malformed rows were set aside. |
 | Is it safe to run again? | The repeat downloaded no archives and rewrote no source rows |
 | Does it recover? | A simulated run reported two failed files. The next run fetched just those two. |
+
+The adviser and fund tables came later. A [separate script](docs/verification.md#adviser-and-fund-tables)
+recomputed them from the raw rows, and every fund and amount matched.
 
 Two things are not proven yet: the daily schedules have not run unattended for days in a row, and
 corrected Form D files were only tested with edited copies.
