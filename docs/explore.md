@@ -40,6 +40,21 @@ GROUP BY investment_fund_type
 ORDER BY new_offerings DESC;
 ```
 
+## Why have so many offerings sold nothing?
+
+Most were filed before the first sale. Form D has a checkbox for that. From 2025-Q1 through 2026-Q3,
+99% of the new private equity fund offerings with no sales ticked it, and 95% across all types.
+
+```sql
+SELECT investment_fund_type, count(*) AS nothing_sold,
+       round(100.0 * count(*) FILTER (WHERE is_first_sale_yet_to_occur) / count(*), 1)
+           AS percent_before_first_sale
+FROM marts.fct_filing
+WHERE NOT is_amendment AND total_amount_sold = 0
+GROUP BY investment_fund_type
+ORDER BY nothing_sold DESC;
+```
+
 ## What happened to offerings that started with no sales?
 
 Of the 17,124 new offerings that first reported zero, 2,580 filed an update and 1,991 now report
