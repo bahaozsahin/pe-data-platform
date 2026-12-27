@@ -159,7 +159,9 @@ erDiagram
 ```
 
 By November 2026, 12,761 advisers listed 129,002 private funds with $38.9 trillion in gross assets.
-That includes borrowed money, and funds that invest in each other count twice. This source is [an optional download](docs/operations.md#add-form-adv) of 10 million rows. Linking its
+That includes borrowed money, and money that one fund puts into another counts twice.
+
+This source is [an optional download](docs/operations.md#add-form-adv) of 10 million rows. Linking its
 funds to their Form D filings is [the next step](docs/roadmap.md).
 
 The [architecture](docs/architecture.md#models) explains when to use which table.
