@@ -1,0 +1,19 @@
+slice_name: Advisers
+description: Advisers that list at least one private fund.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: advisers
+  y_axis_format: ',d'
+  subheader: With at least one private fund
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 41f34d30-91d6-52c0-b87e-91c6718f2a7c
+version: 1.0.0
+dataset_uuid: acdac5be-d7d1-53f6-93b1-90400d98c658

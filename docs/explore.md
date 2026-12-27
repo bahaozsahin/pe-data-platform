@@ -173,9 +173,9 @@ It is Clinch Resources Ltd., filing `0002125750-26-000001`. The
 [original on sec.gov](https://www.sec.gov/Archives/edgar/data/2125750/000212575026000001/xslFormDX01/primary_doc.xml)
 says the same $507,055,000. It is the value of shares issued in a merger, not cash raised.
 
-## What the dashboard counts
+## What the dashboards count
 
-| On the dashboard | Meaning |
+| On the fundraising dashboard | Meaning |
 |---|---|
 | New notices | The first filing of an offering. One fund can file several offerings. |
 | Amendments | Later filings that update it |
@@ -185,6 +185,14 @@ says the same $507,055,000. It is the value of shares issued in a merger, not ca
 
 Amendments repeat the total of their offering, so never add them up. Across the seven quarters above,
 summing all filings would give $21.94 trillion, compared with $1.26 trillion for new notices alone.
+
+| On the private funds dashboard | Meaning |
+|---|---|
+| Private funds | Funds in the newest Form ADV filing of their adviser. Each counts once. |
+| Advisers | Advisers that list at least one of those funds |
+| Gross assets | What the funds hold before debts. Money that one fund puts into another counts twice. |
+| Median fund | Gross assets of the middle fund, among funds that report more than zero |
+| Offerings linked | Share of new fund offerings whose Form D number a fund reports on Form ADV |
 
 Issuer names can change. `dim_issuer` uses the name in the newest filing of each CIK. The
 [architecture](architecture.md#form-d-marts) explains the tables in more detail.

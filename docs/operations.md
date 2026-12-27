@@ -8,7 +8,7 @@ Commands for running, checking and repairing the pipeline. Start with the
 |---|---|
 | Refresh the data or add Form ADV | [Load new data](#load-new-data), [Form ADV](#add-form-adv) |
 | Fix a problem | [Troubleshooting](#troubleshooting) |
-| Change dbt models or the dashboard | [dbt](#change-dbt-models), [dashboard](#change-the-dashboard) |
+| Change dbt models or the dashboards | [dbt](#change-dbt-models), [dashboard](#change-the-dashboard) |
 | Change the warehouse schema | [Migrations](#warehouse-migrations) |
 | Preview, load or replay a period | [Preview](#preview-a-bronze-load), [load](#load-a-bronze-period) |
 | See what changed | [Revisions](#audit-revisions), [schema](#audit-bronze-schema-changes), [loads](#audit-warehouse-loads), [filings](#compare-two-versions-of-a-quarter) |
@@ -33,12 +33,15 @@ dashboard overwrites local edits.
 
 This adds the [adviser and fund tables](architecture.md#form-adv-marts) and links funds to their
 Form D offerings. It is optional. Run `dbt_job` first: without Form D the second job builds every
-other table, then fails on the link. The first job loads about 10 million rows, which the dashboard does not use yet.
+other table, then fails on the link. The first job loads about 10 million rows.
 
 ```sh
 docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_adv_job
 docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j dbt_form_adv_job
 ```
+
+Then open the [private funds dashboard](http://localhost:8088/superset/dashboard/private-funds/). To refresh it
+later, run both dbt jobs in the same order, so that the links include the newest offerings.
 
 ### Schedules and failed files
 
@@ -70,6 +73,8 @@ SeaweedFS also serves its S3 API on http://localhost:8333, with `S3_ACCESS_KEY` 
 | `Set SEC_USER_AGENT in .env` | Do step 2 of the [quick start](../README.md#try-it), then run `docker compose --profile bi up -d`. |
 | A dbt job fails a test | A model can already be replaced when its test fails. Dependent builds are skipped. Check the failed rule, fix the cause and rerun. |
 | The dashboard import in Git Bash says `Missing data for required field` | Git Bash changes `/app/dashboards` to a Windows path. Put `MSYS_NO_PATHCONV=1` in front of the command. |
+| The private funds dashboard says `relation "marts.fct_fund_snapshot" does not exist` | It needs Form ADV. [Add it](#add-form-adv), then use **Refresh dashboard**. |
+| A chart says `could not resize shared memory segment` | The database container is older than this fix. Run `docker compose --profile bi up -d`. |
 | The dashboard shows old numbers | Charts are remembered for an hour. Use **Refresh dashboard**. |
 | The data looks wrong | [Check it, then repair it](#verify-loaded-data). |
 | A migration fails | [Read its log and try again](#warehouse-migrations). |
@@ -91,7 +96,8 @@ and never blocks a build.
 
 The [dashboard import](../README.md#try-it) replaces edits made in Superset. To keep an edit, export the dashboard from
 Superset and replace the files in [`docker/superset/dashboards/`](../docker/superset/dashboards).
-See the [dashboard rules](architecture.md#fundraising-dashboard).
+See the rules for the [fundraising](architecture.md#fundraising-dashboard) and
+[private funds](architecture.md#private-funds-dashboard) dashboards.
 
 ## Warehouse migrations
 

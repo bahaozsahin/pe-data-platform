@@ -1,0 +1,30 @@
+slice_name: Largest advisers
+description: The 100 advisers with the most gross assets in private funds.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  adhoc_filters: []
+  order_desc: true
+  server_pagination: false
+  table_timestamp_format: '%Y-%m-%d'
+  show_cell_bars: false
+  groupby:
+  - adviser
+  - crd_number
+  - adviser_type
+  query_mode: aggregate
+  metrics:
+  - funds
+  - gross_assets
+  - median_fund
+  timeseries_limit_metric: gross_assets
+  row_limit: 100
+  page_length: 10
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 7137697d-0c76-52cb-b841-0a3676e0772f
+version: 1.0.0
+dataset_uuid: acdac5be-d7d1-53f6-93b1-90400d98c658

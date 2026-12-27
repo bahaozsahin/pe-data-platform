@@ -1,0 +1,28 @@
+slice_name: Funds by type
+description: Fund types as Form ADV defines them.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  adhoc_filters: []
+  order_desc: true
+  server_pagination: false
+  table_timestamp_format: '%Y-%m-%d'
+  show_cell_bars: false
+  groupby:
+  - fund_type
+  query_mode: aggregate
+  metrics:
+  - funds
+  - advisers
+  - gross_assets
+  - median_fund
+  timeseries_limit_metric: gross_assets
+  row_limit: 100
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 6ea5d980-70d6-50c4-9dd7-d9e0433af93c
+version: 1.0.0
+dataset_uuid: acdac5be-d7d1-53f6-93b1-90400d98c658

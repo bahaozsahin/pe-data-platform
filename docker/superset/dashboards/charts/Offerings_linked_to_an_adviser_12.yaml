@@ -1,0 +1,20 @@
+slice_name: Offerings linked to an adviser
+description: Share of new fund offerings on Form D whose number a fund reports on
+  Form ADV.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  adhoc_filters: []
+  metric: percent_linked
+  y_axis_format: .0%
+  subheader: New fund offerings with an adviser
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: c4ef7e2f-1222-5f2a-96b9-63f8c2ef0059
+version: 1.0.0
+dataset_uuid: 31651289-bd3f-5c84-bf4f-611ad84370a8

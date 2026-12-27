@@ -7,7 +7,7 @@
 Companies and funds that raise money privately report it to the SEC on
 [Form D](https://www.sec.gov/dera/data/form-d). The firms that manage private funds describe them on
 [Form ADV](https://adviserinfo.sec.gov/adv). This project downloads both, tests them and turns them
-into tables you can query: 65,550 new offerings, shown in a dashboard, and 129,002 private funds. It
+into tables you can query and two dashboards: 65,550 new offerings and 129,002 private funds. It
 runs on one computer with Docker and uses only open-source tools.
 
 ![Dashboard with filings per quarter, median amount sold and a table by fund type](docs/images/fundraising-dashboard.png)
@@ -77,7 +77,7 @@ flowchart LR
         bronze["bronze<br>the SEC's text, unchanged"] -->|"dbt cleans and tests"| staging["staging<br>dates, numbers, clean IDs"]
         staging -->|"dbt models"| marts["marts<br>facts and dimensions"]
     end
-    dash["Dashboard<br>Superset"]
+    dash["Dashboards<br>Superset"]
     sec -->|"Python<br>downloads"| lake
     lake -->|"Python loads<br>what changed"| pg
     pg --> dash
@@ -181,9 +181,14 @@ erDiagram
 
 `bridge_fund_offering` connects each fund to its offerings in the Form D tables above.
 
-Form ADV is [an optional download](docs/operations.md#add-form-adv) of 10 million rows, and the
-dashboard does not show it yet. That is [the next step](docs/roadmap.md). The [architecture](docs/architecture.md#models) explains when to use
-which table.
+A second dashboard shows these funds, their advisers and how many offerings are linked to them:
+
+![Dashboard with 129,002 private funds, 12,761 advisers, assets by fund type and the share of offerings linked per quarter](docs/images/private-funds-dashboard.png)
+
+Few recent offerings are linked because most advisers update Form ADV once a year.
+
+Form ADV is [an optional download](docs/operations.md#add-form-adv) of 10 million rows. The
+[architecture](docs/architecture.md#models) explains when to use which table.
 
 ### Why these tools
 
@@ -193,7 +198,7 @@ which table.
 | [SeaweedFS](https://github.com/seaweedfs/seaweedfs) | S3-compatible storage in a single light container. |
 | [Postgres](https://www.postgresql.org) | Millions of rows fit easily, so there is one place to query, test and secure. |
 | [dbt](https://www.getdbt.com) | Each table is a readable SQL file with its tests and documentation beside it. |
-| [Superset](https://superset.apache.org) | The whole dashboard is saved as files in this repo, so anyone can rebuild it. |
+| [Superset](https://superset.apache.org) | The dashboards are saved as files in this repo, so anyone can rebuild them. |
 | [dbmate](https://github.com/amacneil/dbmate) | Database changes are plain SQL files, applied in order. |
 
 **Why is the loader so big?** It is about 1,800 lines of Python, next to about 290 lines of SQL models.
@@ -231,7 +236,7 @@ docker compose --profile bi ps -a
 Repeat the second command until `dagster-webserver` and `superset` are healthy. The one-time
 `migrate` service should exit with code 0.
 
-**4. Load the filings and import the dashboard.** This took about a minute in the
+**4. Load the filings and import the dashboards.** This took about a minute in the
 [release check](docs/verification.md#time-to-a-working-dashboard). Run the commands in order, and wait
 for each Dagster job to report `RUN_SUCCESS`.
 
@@ -247,7 +252,8 @@ In Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front of the last command.
 
 | Open | To see | Sign in |
 |---|---|---|
-| [Dashboard](http://localhost:8088/superset/dashboard/form-d-fundraising/) | The charts | `admin` / `SUPERSET_ADMIN_PASSWORD` from `.env` |
+| [Fundraising dashboard](http://localhost:8088/superset/dashboard/form-d-fundraising/) | New offerings on Form D | `admin` / `SUPERSET_ADMIN_PASSWORD` from `.env` |
+| [Private funds dashboard](http://localhost:8088/superset/dashboard/private-funds/) | Funds and advisers. Shows errors until you [add Form ADV](docs/operations.md#add-form-adv). | The same |
 | [Dagster](http://localhost:3000) | Every step, its runs and its logs | none |
 | [File browser](http://localhost:8888/buckets/lake/) | The archived SEC files | none |
 | Postgres on `localhost:5432` | The tables | `warehouse` / `WAREHOUSE_PASSWORD` from `.env` |
@@ -269,7 +275,8 @@ and empty storage:
 | Does it recover? | A simulated run reported two failed files. The next run fetched just those two. |
 
 The adviser and fund tables came later. A [separate check](docs/verification.md#adviser-and-fund-tables)
-recomputed them from the raw rows, and every fund and amount matched.
+recomputed them from the raw rows, and every fund and amount matched. All 5,109 figures compared on
+the [private funds dashboard](docs/verification.md#private-funds-dashboard) matched the SEC's original files too.
 
 Two things are not proven yet: the daily schedules have not run unattended for days in a row, and
 corrected Form D files were only tested with edited copies.

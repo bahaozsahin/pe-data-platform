@@ -1,0 +1,41 @@
+slice_name: Newest linked offerings
+description: One row per fund and offering. Funds can share an offering, so do not
+  add up the amounts.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: fund_id
+    operator: IS NOT NULL
+    comparator: null
+  order_desc: true
+  server_pagination: false
+  table_timestamp_format: '%Y-%m-%d'
+  show_cell_bars: false
+  query_mode: raw
+  all_columns:
+  - notice_filing_date
+  - fund_name
+  - adviser
+  - investment_fund_type
+  - total_amount_sold
+  - file_number
+  order_by_cols:
+  - '["notice_filing_date", false]'
+  - '["file_number", false]'
+  row_limit: 1000
+  page_length: 10
+  include_search: true
+  column_config:
+    total_amount_sold:
+      d3NumberFormat: $,d
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 0eb928f8-8abf-5341-9b4c-09317a8dd0d2
+version: 1.0.0
+dataset_uuid: 31651289-bd3f-5c84-bf4f-611ad84370a8

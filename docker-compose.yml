@@ -24,6 +24,8 @@ x-dagster: &dagster
 services:
   postgres:
     image: postgres:17.12-alpine
+    # Docker's 64 MB runs out when a dashboard sends all its queries at once.
+    shm_size: 256m
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       WAREHOUSE_PASSWORD: ${WAREHOUSE_PASSWORD}

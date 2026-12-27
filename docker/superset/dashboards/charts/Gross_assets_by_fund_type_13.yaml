@@ -1,0 +1,33 @@
+slice_name: Gross assets by fund type
+description: Before debts, as advisers reported them.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  adhoc_filters: []
+  show_legend: false
+  groupby: []
+  row_limit: 1000
+  color_scheme: supersetColors
+  rich_tooltip: true
+  truncate_metric: true
+  show_value: true
+  y_axis_title_margin: 15
+  x_axis_title_margin: 15
+  metrics:
+  - gross_assets
+  y_axis_format: SMART_NUMBER
+  currency_format:
+    symbol: USD
+    symbolPosition: prefix
+  x_axis: fund_type
+  x_axis_sort: gross_assets
+  x_axis_sort_asc: true
+  orientation: horizontal
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 936d4bde-9994-55e3-b1d7-719181f909e7
+version: 1.0.0
+dataset_uuid: acdac5be-d7d1-53f6-93b1-90400d98c658

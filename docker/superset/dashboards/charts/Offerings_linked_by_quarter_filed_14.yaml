@@ -1,0 +1,31 @@
+slice_name: Offerings linked by quarter filed
+description: Most advisers update Form ADV once a year, so recent offerings are linked
+  later.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  adhoc_filters: []
+  show_legend: false
+  groupby: []
+  row_limit: 1000
+  color_scheme: supersetColors
+  rich_tooltip: true
+  truncate_metric: true
+  show_value: true
+  y_axis_title_margin: 15
+  x_axis_title_margin: 15
+  metrics:
+  - percent_linked
+  y_axis_format: .0%
+  x_axis: quarter_filed
+  x_axis_sort_asc: true
+  orientation: vertical
+  xAxisLabelInterval: '0'
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: b0a78e27-eb3e-5275-8ffb-340247dd8901
+version: 1.0.0
+dataset_uuid: 31651289-bd3f-5c84-bf4f-611ad84370a8
