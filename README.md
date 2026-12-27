@@ -24,8 +24,8 @@ only open-source tools.
   that also records which file supplied the rows. Readers never see half a period.
 - **Recovery from failures.** One bad file does not stop the others, and a load that loses its
   connection while saving is [checked before any retry](src/pe_platform/warehouse/recovery.py).
-- **A tested star schema.** [dbt](dbt/models) builds [two fact tables, three dimensions and a
-  bridge](docs/architecture.md#form-d-marts) with 57 data tests and 5 unit tests.
+- **A tested star schema.** [dbt](dbt/models) builds [three fact tables, five dimensions and a
+  bridge](docs/architecture.md#models) with 94 data tests and 7 unit tests.
   Malformed rows are set aside and counted, never dropped silently.
 - **Checks on every change.** [CI](.github/workflows/ci.yml) runs 207 tests against a real Postgres,
   applies the migrations, proves that a broken one rolls back, and builds both images.
@@ -61,7 +61,7 @@ flowchart LR
     end
     subgraph pg["Database · Postgres"]
         bronze["bronze<br>the SEC's text, unchanged"] -->|"dbt<br>cleans and tests"| staging["staging<br>dates, numbers, clean IDs"]
-        staging -->|"dbt<br>models"| marts["marts<br>filings, offerings, issuers"]
+        staging -->|"dbt<br>models"| marts["marts<br>filings, offerings, issuers,<br>advisers, funds"]
     end
     parquet -->|"Python loads<br>what changed"| bronze
     marts --> dash["Dashboard · Superset"]
@@ -76,7 +76,7 @@ Dagster runs these steps and shows how each table is built:
 
 ### Data model
 
-A filing is one form sent to the SEC. An offering is one raise, which can have several filings. These
+**Form D: who is raising money.** A filing is one form sent to the SEC. An offering is one raise, which can have several filings. These
 are the main columns:
 
 ```mermaid
@@ -127,12 +127,42 @@ erDiagram
     }
 ```
 
-The [architecture](docs/architecture.md#form-d-marts) explains when to use which table.
+**Form ADV: who manages the money.** Investment advisers describe themselves and their private funds
+on [Form ADV](https://adviserinfo.sec.gov/adv). A snapshot is what one filing says about one fund:
 
-A second source, [Form ADV](https://adviserinfo.sec.gov/adv), describes investment advisers and the
-funds they run. An [optional job](docs/operations.md#load-new-data) loads its 10 million rows into
-bronze, but they are not modeled yet. Linking those funds to their Form D filings is
-[the next step](docs/roadmap.md).
+```mermaid
+erDiagram
+    direction LR
+    dim_adviser ||--o{ fct_fund_snapshot : "reports"
+    dim_private_fund ||--|{ fct_fund_snapshot : "is described by"
+
+    dim_adviser {
+        text crd_number PK
+        text legal_name
+        text adviser_type
+        numeric regulatory_assets
+    }
+    fct_fund_snapshot {
+        bigint filing_id PK
+        text fund_id PK, FK
+        text crd_number FK
+        date filing_date
+        boolean is_current
+        numeric gross_asset_value
+    }
+    dim_private_fund {
+        text fund_id PK
+        text fund_name
+        text fund_type
+        boolean is_feeder_fund
+    }
+```
+
+By November 2026, 12,761 advisers listed 129,002 private funds with $38.9 trillion in gross assets.
+That includes borrowed money, and funds that invest in each other count twice. This source is [an optional download](docs/operations.md#add-form-adv) of 10 million rows. Linking its
+funds to their Form D filings is [the next step](docs/roadmap.md).
+
+The [architecture](docs/architecture.md#models) explains when to use which table.
 
 | Tool | Why this one |
 |---|---|
@@ -143,7 +173,7 @@ bronze, but they are not modeled yet. Linking those funds to their Form D filing
 | [Superset](https://superset.apache.org) | The whole dashboard is saved as files in this repo, so anyone can rebuild it. |
 | [dbmate](https://github.com/amacneil/dbmate) | Database changes are plain SQL files, applied in order. |
 
-**Why is the loader so big?** It is about 1,800 lines of Python, next to about 150 lines of SQL models.
+**Why is the loader so big?** It is about 1,800 lines of Python, next to about 280 lines of SQL models.
 Reloading whole periods would be simpler and, at this size, fast enough. The extra code finds the
 tables that really changed, records where every row came from, and can check or repair a period
 later. In a [synthetic benchmark](docs/verification.md#loading-only-what-changed), correcting one of 50

@@ -1,0 +1,148 @@
+version: 2
+
+models:
+  - name: dim_adviser
+    description: >
+      One row per investment adviser, as described in its newest Form ADV filing since 2025.
+      Advisers must file every year, so one with no filing in the last 15 months has
+      probably closed or left the SEC's lists.
+    columns:
+      - name: crd_number
+        description: The adviser's number in the FINRA registry. The key of this table.
+        data_tests: [unique, not_null]
+      - name: sec_file_number
+        description: SEC file number. 801 for registered advisers, 802 for exempt ones.
+      - name: adviser_type
+        description: >
+          Registered, or Exempt reporting. Exempt advisers run only venture capital funds,
+          or less than $150 million of private funds from the United States. They file a shorter form.
+        data_tests: [not_null]
+      - name: legal_name
+        description: Full legal name in the newest filing.
+        data_tests: [not_null]
+      - name: business_name
+        description: Name the adviser does business under. Often the same as legal_name.
+      - name: city
+        description: City of the main office. Null when the adviser keeps its address private.
+      - name: state
+        description: State of the main office, for example NY. Null outside the United States.
+      - name: country
+        description: Country of the main office. Null when the adviser keeps its address private.
+      - name: regulatory_assets
+        description: >
+          Dollars under management as Form ADV defines them, for all clients and not only
+          private funds. Null for exempt advisers, who do not report it.
+      - name: employee_count
+        description: Employees of the adviser. Null for exempt advisers.
+      - name: newest_filing_date
+        description: When the adviser sent the filing that supplied this row.
+        data_tests: [not_null]
+      - name: newest_filing_id
+        description: The filing that supplied this row.
+        data_tests: [unique, not_null]
+
+  - name: dim_private_fund
+    description: >
+      One row per private fund that an adviser listed on Form ADV since 2025, as described
+      in the newest filing that lists it. Includes funds that are no longer listed.
+    columns:
+      - name: fund_id
+        description: The SEC's number for the fund, such as 805-1234567890. The key of this table.
+        data_tests: [unique, not_null]
+      - name: fund_name
+        description: Name in the newest filing.
+        data_tests: [not_null]
+      - name: fund_type
+        description: One of the seven types on Form ADV, for example Private Equity Fund.
+        data_tests: [not_null]
+      - name: fund_type_other
+        description: The adviser's own words when fund_type is Other Private Fund.
+      - name: jurisdiction_state
+        description: State where the fund was formed. Null outside the United States.
+      - name: jurisdiction_country
+        description: Country where the fund was formed.
+      - name: uses_3c1_exclusion
+        description: Stays outside the Investment Company Act by having at most 100 owners, or 250 for small venture funds.
+      - name: uses_3c7_exclusion
+        description: Stays outside the Investment Company Act by selling only to qualified purchasers.
+      - name: is_master_fund
+        description: Whether feeder funds invest through this fund.
+      - name: is_feeder_fund
+        description: Whether this fund invests through a master fund. Its assets are then in the master fund too.
+      - name: master_fund_id
+        description: The master fund of a feeder. It may be a fund that no filing lists.
+      - name: is_fund_of_funds
+        description: Whether the fund puts at least 10% of its assets in other pooled funds.
+      - name: newest_filing_date
+        description: When an adviser sent the filing that supplied this row.
+        data_tests: [not_null]
+      - name: newest_filing_id
+        description: The filing that supplied this row.
+        data_tests: [not_null]
+
+  - name: fct_fund_snapshot
+    description: >
+      One row per private fund in each Form ADV filing that lists it. The key is filing_id
+      plus fund_id. An adviser repeats its funds in every filing, so add up assets with
+      `is_current`, which keeps one row per fund.
+    columns:
+      - name: filing_id
+        description: The Form ADV filing.
+        data_tests: [not_null]
+      - name: fund_id
+        description: The fund, in dim_private_fund.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_private_fund'), field: fund_id}}
+      - name: crd_number
+        description: The adviser that sent the filing, in dim_adviser.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_adviser'), field: crd_number}}
+      - name: filing_date
+        description: When the adviser sent the filing. The amounts usually change once a year, in March.
+        data_tests: [not_null]
+      - name: is_current
+        description: >
+          Whether this is the fund's latest state, taken from the newest filing of its
+          adviser. No row is current once the adviser stops listing the fund.
+        data_tests: [not_null]
+      - name: gross_asset_value
+        description: >
+          Dollars in the fund before debts are subtracted. Large for hedge funds that borrow.
+          Feeder funds and funds of funds repeat assets of the funds they invest in.
+        data_tests: [not_null]
+      - name: minimum_investment
+        description: Smallest amount a new investor must commit, in dollars.
+      - name: owner_count
+        description: Approximate number of beneficial owners.
+      - name: source_period
+        description: Month of the SEC archive that supplied the filing, such as 2026-03.
+
+unit_tests:
+  - name: snapshot_marks_one_current_row_per_fund
+    model: fct_fund_snapshot
+    given:
+      - input: ref('dim_adviser')
+        rows:
+          - {crd_number: "1", newest_filing_id: 12, newest_filing_date: 2026-03-01}
+          - {crd_number: "2", newest_filing_id: 20, newest_filing_date: 2026-04-01}
+      - input: ref('stg_form_adv__filings')
+        rows:
+          - {filing_id: 11, crd_number: "1", filing_date: 2025-03-01}
+          - {filing_id: 12, crd_number: "1", filing_date: 2026-03-01}
+          - {filing_id: 20, crd_number: "2", filing_date: 2026-04-01}
+      - input: ref('stg_form_adv__private_funds')
+        rows:
+          - {filing_id: 11, fund_id: kept}
+          - {filing_id: 12, fund_id: kept}
+          - {filing_id: 11, fund_id: dropped}
+          - {filing_id: 12, fund_id: shared}
+          - {filing_id: 20, fund_id: shared}
+    expect:
+      rows:
+        - {filing_id: 11, fund_id: kept, crd_number: "1", is_current: false}
+        - {filing_id: 12, fund_id: kept, crd_number: "1", is_current: true}
+        - {filing_id: 11, fund_id: dropped, crd_number: "1", is_current: false}
+        - {filing_id: 12, fund_id: shared, crd_number: "1", is_current: false}
+        - {filing_id: 20, fund_id: shared, crd_number: "2", is_current: true}

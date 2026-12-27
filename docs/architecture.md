@@ -4,7 +4,7 @@ How the platform is put together and why. Read this before adding to it, and upd
 decision changes. Items marked *planned* are not built yet.
 
 - [Principles](#principles), [flow](#flow) and [layers](#layers-and-contracts)
-- The models: [staging](#staging-models), [marts](#form-d-marts), [dashboard](#fundraising-dashboard)
+- The models: [staging](#staging-models), marts for [Form D](#form-d-marts) and [Form ADV](#form-adv-marts), [dashboard](#fundraising-dashboard)
 - [Orchestration](#orchestration), [data quality](#data-quality) and [migrations](#warehouse-migrations)
 - [Decisions](#decisions): why each choice was made and when to revisit it
 - [How loading works](loading.md): versions, checksums, transactions and recovery in detail
@@ -48,11 +48,11 @@ flowchart LR
     bronze -->|manifest| ops
     ops -->|defines the tables| pgb
     bronze -->|Dagster load| pgb
-    pgb -->|Form D only| stg --> marts --> bi
+    pgb --> stg --> marts -->|Form D only| bi
 ```
 
 Dagster records runs and Postgres records committed changes. Both sources reach
-Postgres bronze. Only Form D continues through `dagster-dbt` to Superset.
+Postgres bronze and continue through `dagster-dbt` to the marts. The dashboard shows only Form D.
 
 **What a reader can see during a refresh**
 
@@ -94,20 +94,25 @@ Form D measures again. The comparison reads the archived TSVs independently of d
 
 ### Staging models
 
-`dbt_job` runs `dbt build` on the project in [`dbt/`](../dbt). Each model is a table,
-rebuilt in full and swapped in when it is complete.
+`dbt_job` and `dbt_form_adv_job` run `dbt build` on the project in [`dbt/`](../dbt). Each model is a
+table, rebuilt in full and swapped in when it is complete. Form ADV is an optional download, so
+every model that needs it runs in its own job.
 
 | Model | Grain | Key |
 |---|---|---|
 | `stg_form_d__submissions` | One filing, new notice or amendment | `accession_number` |
 | `stg_form_d__issuers` | One issuer of a filing | `accession_number`, `issuer_sequence` |
 | `stg_form_d__offerings` | One filing with its reported amounts | `accession_number` |
+| `stg_form_adv__filings` | One filing with the adviser that sent it | `filing_id` |
+| `stg_form_adv__private_funds` | One private fund listed in a filing | `filing_id`, `fund_id` |
 
 - Trim text and turn blanks into `NULL`. Keep every row and its source period, file and version.
 - Left-pad CIKs to 10 digits.
 - Store an `Indefinite` amount as `NULL` with `is_offering_amount_indefinite`. A zero stays zero.
 - Any other text in a number or date column fails the model. The previous table stays in place.
 - Leave out free-text explanations, street addresses, phone numbers and fee columns until a mart needs them.
+- Form ADV comes as one set of files for registered advisers and one for exempt advisers. An
+  adviser that changes status can have the same filing in both. It is kept once, as registered.
 
 A failed test fails the run and stops the models that depend on the failed one. The
 table that failed its test is already replaced, so check the run before using it.
@@ -159,6 +164,25 @@ Which filings each measure of `fct_filing` uses:
 
 `total_amount_sold` is the total since the offering began, not money raised in the quarter.
 
+### Form ADV marts
+
+| Mart | Grain | Key |
+|---|---|---|
+| `fct_fund_snapshot` | One private fund in one filing | `filing_id`, `fund_id` |
+| `dim_adviser` | One adviser, as in its newest filing | `crd_number` |
+| `dim_private_fund` | One private fund, as in the newest filing that lists it | `fund_id` |
+
+- **Add up assets with `is_current`.** An adviser repeats its funds in every filing. One row per fund
+  is current: the one in the newest filing of its adviser. A fund that the adviser no longer lists
+  has no current row.
+- **Shared funds.** About 1,700 funds appear in the newest filings of several advisers, often because
+  a fund moved. The most recent filing wins, so each fund still counts once.
+- **Some assets still appear twice.** Feeder funds and funds of funds hold shares of other funds. They
+  make up 16.5% of current gross assets. Leave them out with `is_feeder_fund` and `is_fund_of_funds`.
+- **Silent advisers.** Advisers must file every year, but the files do not say who left. 0.4% of
+  current assets come from filings older than 15 months. Filter on `filing_date` to drop them.
+- **Gross assets are not net assets.** They include borrowed money, which is large for hedge funds.
+
 ### Fundraising dashboard
 
 The Superset export in `docker/superset/dashboards/` holds the connection, dataset, charts
@@ -197,7 +221,8 @@ arrives. A warning never fails the run. Earlier results stay in the check's hist
 |---|---|---|---|
 | `form_adv` | `raw_form_adv` → `bronze_form_adv` → [`pg_bronze_form_adv`](loading.md#warehouse-assets) | `form_adv_job` | daily 06:00, off by default |
 | `form_d` | `raw_form_d` → `bronze_form_d` → [`pg_bronze_form_d`](loading.md#warehouse-assets) | `form_d_job` | daily 06:30, off by default |
-| `dbt` | one asset per [dbt model](#staging-models), downstream of `pg_bronze_form_d` | `dbt_job` | daily 07:00, off by default |
+| `dbt` | one asset per Form D [model](#staging-models), downstream of `pg_bronze_form_d` | `dbt_job` | daily 07:00, off by default |
+| `dbt` | one asset per Form ADV [model](#staging-models), downstream of `pg_bronze_form_adv` | `dbt_form_adv_job` | daily 07:15, off by default |
 | `entity_resolution` *planned* | Splink clusters from staging | part of the transform job | after staging |
 
 Daily checks are cheap: discovery downloads only revisions not yet in `ops.ingestion_file`.
@@ -219,7 +244,7 @@ slot.
 **Code layout.** `src/pe_platform/definitions.py` only collects. Each source or layer is a module in
 `src/pe_platform/assets/` that exposes `assets` and, when it has one, `job` and `schedule`:
 `form_adv.py`, `form_d.py` (raw → bronze → `pg_bronze_*` per source), `common.py` (steps shared by
-file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the asset name
+file sources), `dbt.py`, `dbt_form_adv.py`, and later `entity_resolution.py`. Layer is part of the asset name
 (`raw_`, `bronze_`, `pg_bronze_`), group and job are per source. Add a module to `MODULES` in
 `definitions.py` to register it.
 
@@ -243,14 +268,11 @@ file sources), `dbt.py`, and later `entity_resolution.py`. Layer is part of the 
 
 ## Data model
 
-The [current marts](#form-d-marts) cover Form D. The tables below are planned. The next release will explore which funds
-connect to these filings and who advises them. See the [roadmap](roadmap.md).
+The [Form D](#form-d-marts) and [Form ADV](#form-adv-marts) marts are built. The tables below are
+planned and will connect the two. See the [roadmap](roadmap.md).
 
 | Table | Grain | From |
 |---|---|---|
-| `dim_adviser` | one adviser (SEC/CRD number) | Form ADV base filing |
-| `dim_private_fund` | one private fund (fund ID) | ADV Schedule D 7.B.1 |
-| `fct_fund_snapshot` | fund × ADV filing period | ADV Schedule D 7.B.1 (assets, investor counts) |
 | `bridge_fund_offering` | fund × Form D offering (file number) | `*_schedule_d_7b1a22` (`FilingID`, `ReferenceID` → file number) |
 | `dim_entity` | one resolved real-world entity | Splink clusters over advisers, funds and issuers |
 
@@ -293,6 +315,8 @@ changes with new files. See the [migration commands](operations.md#warehouse-mig
 | Newest filing describes an issuer | One current name per company is enough for the dashboard. Filings keep their own text in staging. | A report needs the name a company had at the time. |
 | dbt project and its manifest baked into the image | Every container and CI build the asset graph from the same files. Imports stay fast. | Rebuilding slows model development. |
 | Fail the build on a value that cannot be converted | A silent `NULL` looks like missing data. No real filing needs an exception today. | Upstream sends invalid values that block unrelated filings. |
+| Snapshot per filing, not per month | It keeps every reported value and needs no rule for months with several filings. | A report needs one value per fund and month. |
+| Separate dbt job for Form ADV | The quick start stays a small Form D download. dbt fails on tables that were never loaded. | Form ADV becomes part of the quick start. |
 | dbt-postgres, no DuckDB storage | One engine, one dbt project, no copy step between stores. | Staging scans get too slow. |
 | Splink with DuckDB in memory only | Fastest Splink backend; reads from and writes to Postgres, stores nothing. | — |
 | File identity = name + version marker | Upstream republishes old periods under the same name. | — |

@@ -217,10 +217,28 @@ On 2026-12-26 a separate installation from before v1.0 was upgraded and loaded i
   the Dagster container at 1.4 GB.
 - On that copy the dashboard gave the same 614 results.
 
+## Adviser and fund tables
+
+On 2026-12-27 `dbt_form_adv_job` ran on a copy of the 23 loaded months, 2025-01 to 2026-11. It took
+21 seconds including startup.
+
+| Table | Rows |
+|---|---:|
+| `dim_adviser` | 26,139 |
+| `dim_private_fund` | 135,796 |
+| `fct_fund_snapshot` | 599,368, of which 129,002 are current |
+
+- **Every value was recomputed.** A separate Python script read the raw rows and got the same advisers,
+  funds, current flags and amounts, $38,894,471,810,690 in total.
+- **Filings in both lists.** 319 filings are in the files for registered and for exempt advisers. All
+  2,082 funds they share are identical in both.
+- **Form D does not need it.** `dbt_job` passed in a database that never loaded Form ADV.
+- **A broken rule stops the job.** A forced failure in the last test ended the run as failed.
+
 ## Daily schedules
 
-The three schedules were turned on in a test copy, with their start times moved to a few minutes
-ahead. Dagster started each one by itself. The Form ADV run found a month the SEC had just published,
+The three schedules that existed then were turned on in a test copy, with their start times moved
+to a few minutes ahead. Dagster started each one by itself. The Form ADV run found a month the SEC had just published,
 2026-11, and loaded its 313,879 rows. The Form D run found nothing new, and the dbt run passed.
 They have not run unattended for days in a row.
 

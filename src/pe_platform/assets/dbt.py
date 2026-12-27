@@ -28,11 +28,13 @@ translator = DagsterDbtTranslator(
     # Several bronze tables come from one asset per source.
     settings=DagsterDbtTranslatorSettings(enable_duplicate_source_asset_keys=True)
 )
+# Form ADV is an optional download, so everything built from it runs in dbt_form_adv.py.
+FORM_ADV = "source:form_adv+"
 
 
-@dbt_assets(manifest=project.manifest_path, dagster_dbt_translator=translator)
+@dbt_assets(manifest=project.manifest_path, dagster_dbt_translator=translator, exclude=FORM_ADV)
 def dbt_models(context: dg.AssetExecutionContext):
-    """Build every model and run its tests. A failed test stops the models that depend on it."""
+    """Build the Form D models and run their tests. A failed test stops the models behind it."""
     yield from dbt.cli(["build"], context=context).stream()
 
 

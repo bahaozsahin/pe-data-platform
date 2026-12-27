@@ -4,7 +4,7 @@
 |---|---|---|
 | v1.0 | How do new private offerings, and the amounts they report sold, vary by industry and fund type? | **Done** |
 | v1.0.1 | Improve recovery and verify the documented setup from an empty installation | Verified |
-| v1.1 | Which private funds are behind those filings, and who advises them? | Next |
+| v1.1 | Which private funds are behind those filings, and who advises them? | In progress |
 
 ## Done in v1.0
 
@@ -35,13 +35,13 @@ those funds list the number of their Form D filing, which connects the two sourc
 
 **Model Form ADV**
 
-- [ ] Clean the adviser, private fund and fund-to-filing tables
-- [ ] Build `dim_adviser`, `dim_private_fund` and `fct_fund_snapshot`, and check that fund counts
+- [x] Clean the adviser and private fund tables
+- [x] Build `dim_adviser`, `dim_private_fund` and `fct_fund_snapshot`, and check that fund counts
   and assets match the source
 
 **Link funds to Form D**
 
-- [ ] Build `bridge_fund_offering` from the Form D numbers that funds report
+- [ ] Clean the fund-to-filing table and build `bridge_fund_offering` from the Form D numbers that funds report
 - [ ] Show how many funds match, how many do not, and which matches are unclear
 - [ ] Make sure the link can never count an amount twice
 
@@ -49,7 +49,7 @@ those funds list the number of their Form D filing, which connects the two sourc
 
 - [ ] Add a dashboard for advisers, fund assets and linked filings, including how complete the links are
 
-The planned tables are in the [data model](architecture.md#data-model).
+The finished and planned tables are in the [data model](architecture.md#data-model).
 
 ## Ideas for later
 
