@@ -43,6 +43,9 @@ New offerings filed from 2025-Q1 through 2026-Q3, as loaded on 26 December 2026:
 | Companies and others | 19% | $1.50M | 30,350 |
 | Venture capital funds | 17% | $441k | 14,695 |
 
+**Why have half sold nothing?** They filed early. Of the 5,099 private equity offerings with no sales,
+99% also said their first sale had [not happened yet](docs/explore.md#why-have-so-many-offerings-sold-nothing).
+
 The median covers only offerings that reported a sale. Read the amounts with care:
 
 - **They are what filers report.** The SEC does not check them, and they are not always cash.
