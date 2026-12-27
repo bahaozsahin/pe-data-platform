@@ -25,7 +25,7 @@ only open-source tools.
 - **Recovery from failures.** One bad file does not stop the others, and a load that loses its
   connection while saving is [checked before any retry](src/pe_platform/warehouse/recovery.py).
 - **A tested star schema.** [dbt](dbt/models) builds [three fact tables, five dimensions and a
-  bridge](docs/architecture.md#models) with 94 data tests and 7 unit tests.
+  bridge](docs/architecture.md#models) with 95 data tests and 7 unit tests.
   Malformed rows are set aside and counted, never dropped silently.
 - **Checks on every change.** [CI](.github/workflows/ci.yml) runs 207 tests against a real Postgres,
   applies the migrations, proves that a broken one rolls back, and builds both images.

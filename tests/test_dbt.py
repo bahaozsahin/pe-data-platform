@@ -67,7 +67,8 @@ BRONZE = {
 def warehouse(connect):
     with connect() as conn:
         for table, rows in BRONZE.items():
-            rows = [r | {"_source_file": "f", "_source_version": "A", "_period": "2025-Q1"}
+            period = "2025-03" if table.startswith("form_adv") else "2025-Q1"
+            rows = [r | {"_source_file": "f", "_source_version": "A", "_period": period}
                     for r in rows]
             name = sql.Identifier("bronze", table)
             columns = [sql.Identifier(c) for c in rows[0]]
