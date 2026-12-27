@@ -25,8 +25,8 @@ runs on one computer with Docker and uses only open-source tools.
   that also records which file supplied the rows. Readers never see half a period.
 - **Recovery from failures.** One bad file does not stop the others, and a load that loses its
   connection while saving is [checked before any retry](src/pe_platform/warehouse/recovery.py).
-- **A tested star schema.** [dbt](dbt/models) builds [three fact tables, five dimensions and a
-  bridge](docs/architecture.md#models) with 95 data tests and 7 unit tests.
+- **A tested star schema.** [dbt](dbt/models) builds [three fact tables, five dimensions and
+  two bridges](docs/architecture.md#models) with 105 data tests and 8 unit tests.
   Malformed rows are set aside and counted, never dropped silently.
 - **Checks on every change.** [CI](.github/workflows/ci.yml) runs 207 tests against a real Postgres,
   applies the migrations, proves that a broken one rolls back, and builds both images.
@@ -56,6 +56,10 @@ The median covers only offerings that reported a sale. Read the amounts with car
 **Who manages the money?** By November 2026, 12,761 advisers listed 129,002 private funds with
 $38.9 trillion in gross assets. That includes borrowed money, and money that one fund puts into
 another counts twice.
+
+**Which funds are raising?** Many funds report their Form D number on Form ADV. That leads
+[52% of the fund offerings started in 2025](docs/explore.md#which-offerings-lead-back-to-an-adviser)
+back to an adviser, but only 13% of those from 2026, as most advisers update Form ADV once a year.
 
 [Explore the data](docs/explore.md) has example queries, and follows one number back to the SEC's own page.
 
@@ -147,6 +151,8 @@ erDiagram
     direction LR
     dim_adviser ||--o{ fct_fund_snapshot : "reports"
     dim_private_fund ||--|{ fct_fund_snapshot : "is described by"
+    dim_private_fund ||--o{ bridge_fund_offering : "raises through"
+    bridge_fund_offering }o--|| fct_offering : "links to Form D"
 
     dim_adviser {
         text crd_number PK
@@ -168,11 +174,17 @@ erDiagram
         text fund_type
         boolean is_feeder_fund
     }
+    bridge_fund_offering {
+        text fund_id PK, FK
+        text file_number PK, FK
+    }
+    fct_offering {
+        text file_number PK
+    }
 ```
 
 Form ADV is [an optional download](docs/operations.md#add-form-adv) of 10 million rows, and the
-dashboard does not show it yet. Linking its funds to their Form D filings is
-[the next step](docs/roadmap.md). The [architecture](docs/architecture.md#models) explains when to use
+dashboard does not show it yet. That is [the next step](docs/roadmap.md). The [architecture](docs/architecture.md#models) explains when to use
 which table.
 
 ### Why these tools
@@ -186,7 +198,7 @@ which table.
 | [Superset](https://superset.apache.org) | The whole dashboard is saved as files in this repo, so anyone can rebuild it. |
 | [dbmate](https://github.com/amacneil/dbmate) | Database changes are plain SQL files, applied in order. |
 
-**Why is the loader so big?** It is about 1,800 lines of Python, next to about 280 lines of SQL models.
+**Why is the loader so big?** It is about 1,800 lines of Python, next to about 290 lines of SQL models.
 Reloading whole periods would be simpler and, at this size, fast enough. The extra code finds the
 tables that really changed, records where every row came from, and can check or repair a period
 later. In a [synthetic benchmark](docs/verification.md#loading-only-what-changed), correcting one of 50

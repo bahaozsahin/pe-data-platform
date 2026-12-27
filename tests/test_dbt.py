@@ -11,7 +11,9 @@ from pe_platform.assets import dbt
 from pe_platform.definitions import defs
 
 PROJECT = Path(__file__).parents[1] / "dbt"
-FORM_ADV_MODELS = ["stg_form_adv__filings", "stg_form_adv__private_funds"]
+FORM_ADV_MODELS = ["stg_form_adv__filings", "stg_form_adv__private_funds",
+                   "stg_form_adv__form_d_numbers"]
+FORM_ADV_MARTS = ["dim_adviser", "dim_private_fund", "fct_fund_snapshot", "bridge_fund_offering"]
 NOTICE, AMENDMENT = "0000000001-25-000001", "0000000001-25-000002"
 SUBMISSION = {"FILE_NUM": "021-000001    ", "FILING_DATE": "02-JAN-2025", "SIC_CODE": "",
               "SUBMISSIONTYPE": "D", "TESTORLIVE": "LIVE"}
@@ -32,11 +34,12 @@ OFFERING = {"ISAMENDMENT": "false", "PREVIOUSACCESSIONNUMBER": "",
 ADVISER = {"FilingID": "1", "1E1": "100", "1D": "801-1", "1A": "Adviser LLC", "1B1": "Adviser",
            "1F1-City": "X", "1F1-State": "NY", "1F1-Country": "United States",
            "DateSubmitted": "3/28/2025"}
-FUND = {"FilingID": "1", "Fund ID": "805-0000000001", "Fund Name": "Fund", "Fund Type": "Hedge Fund",
+FUND = {"FilingID": "1", "ReferenceID": "9", "Fund ID": "805-0000000001", "Fund Name": "Fund", "Fund Type": "Hedge Fund",
         "Fund Type Other": "", "State": "Delaware", "Country": "United States",
         "3(c)(1) Exclusion": "N", "3(c)(7) Exclusion": "Y", "Master Fund": "N", "Feeder Fund": "N",
         "Master Fund ID": "", "Fund of Funds": "N", "Gross Asset Value": "100",
         "Minimum Investment": "0", "Owners": "5"}
+FORM_D_NUMBER = {"FilingID": "1", "ReferenceID": "9", "Form D File Number": "021-000001"}
 # One new notice with two issuers. A later amendment restates the amount sold under a new name.
 # One adviser moves from exempt to registered in a filing that both lists contain.
 BRONZE = {
@@ -44,6 +47,8 @@ BRONZE = {
     "form_adv__era_adv_base": [ADVISER],
     "form_adv__ia_schedule_d_7b1": [FUND],
     "form_adv__era_schedule_d_7b1": [FUND],
+    "form_adv__ia_schedule_d_7b1a22": [FORM_D_NUMBER],
+    "form_adv__era_schedule_d_7b1a22": [FORM_D_NUMBER],
     "form_d__formdsubmission": [
         SUBMISSION | {"ACCESSIONNUMBER": NOTICE},
         SUBMISSION | {"ACCESSIONNUMBER": AMENDMENT, "SUBMISSIONTYPE": "D/A",
@@ -88,7 +93,8 @@ def warehouse(connect):
                 sql.Identifier("staging", model)))
         conn.execute("""DROP TABLE IF EXISTS marts.fct_filing, marts.fct_offering, marts.dim_issuer,
                         marts.dim_industry, marts.dim_exemption, marts.bridge_filing_exemption,
-                        marts.fct_fund_snapshot, marts.dim_adviser, marts.dim_private_fund""")
+                        marts.fct_fund_snapshot, marts.dim_adviser, marts.dim_private_fund,
+                        marts.bridge_fund_offering""")
 
 
 def build(target):
@@ -116,10 +122,10 @@ def test_models_depend_on_the_postgres_load():
     assert offering.parent_keys == set(map(dg.AssetKey, dbt.FORM_D_MODELS))
     # Form D must build in a warehouse that never loaded Form ADV.
     selected = {key.path[-1] for key in graph.materializable_asset_keys}
-    assert not selected & {*FORM_ADV_MODELS, "dim_adviser", "dim_private_fund", "fct_fund_snapshot"}
+    assert not selected & {*FORM_ADV_MODELS, *FORM_ADV_MARTS}
     graph = defs.resolve_job_def("dbt_form_adv_job").asset_layer.asset_graph
     assert {key.path[-1] for key in graph.materializable_asset_keys} == {
-        *FORM_ADV_MODELS, "dim_adviser", "dim_private_fund", "fct_fund_snapshot"}
+        *FORM_ADV_MODELS, *FORM_ADV_MARTS}
     for model in FORM_ADV_MODELS:
         assert graph.get(dg.AssetKey(model)).parent_keys == {dg.AssetKey("pg_bronze_form_adv")}
 
@@ -169,6 +175,8 @@ def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
             SELECT adviser_type, is_current, gross_asset_value
             FROM marts.fct_fund_snapshot JOIN marts.dim_adviser USING (crd_number)""").fetchall()
         assert [tuple(f.values()) for f in funds] == [("Registered", True, 100)]
+        links = conn.execute("SELECT fund_id, file_number FROM marts.bridge_fund_offering").fetchall()
+        assert [tuple(link.values()) for link in links] == [("805-0000000001", "021-000001")]
         # The two adviser lists now disagree about the fund they share.
         conn.execute("""UPDATE bronze.form_adv__era_schedule_d_7b1 SET "Gross Asset Value" = '7'""")
         conn.execute("""UPDATE bronze.form_d__issuers SET "ISSUER_SEQ_KEY" = '101',
@@ -184,6 +192,7 @@ def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
     assert bad["form_d_rows_match_bronze"] == "skipped"
     assert bad["form_adv_fund_key_is_unique"] == "fail"
     assert bad["dim_private_fund"] == bad["fct_fund_snapshot"] == "skipped"
+    assert bad["bridge_fund_offering"] == "skipped"
     with warehouse() as conn:
         sold = conn.execute("SELECT sum(total_amount_sold) s FROM staging.stg_form_d__offerings")
         assert sold.fetchone()["s"] == 250

@@ -31,8 +31,9 @@ dashboard overwrites local edits.
 
 ### Add Form ADV
 
-This adds the [adviser and fund tables](architecture.md#form-adv-marts). It is optional and
-independent of Form D. The first job loads about 10 million rows, which the dashboard does not use yet.
+This adds the [adviser and fund tables](architecture.md#form-adv-marts) and links funds to their
+Form D offerings. It is optional. Run `dbt_job` first: without Form D the second job builds every
+other table, then fails on the link. The first job loads about 10 million rows, which the dashboard does not use yet.
 
 ```sh
 docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_adv_job

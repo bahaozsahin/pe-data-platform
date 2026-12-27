@@ -119,7 +119,54 @@ models:
       - name: source_period
         description: Month of the SEC archive that supplied the filing, such as 2026-03.
 
+  - name: bridge_fund_offering
+    description: >
+      One row per private fund and Form D offering that belong together, because the newest
+      filing that lists the fund reports the offering's file number. Only loaded offerings are here.
+      Funds can share an offering and a fund can have several, so select offerings with IN
+      or EXISTS before adding up amounts. A join repeats them.
+    columns:
+      - name: fund_id
+        description: The fund, in dim_private_fund.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_private_fund'), field: fund_id}}
+      - name: file_number
+        description: The offering, in fct_offering.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('fct_offering'), field: file_number}}
+
 unit_tests:
+  - name: link_uses_the_newest_filing_and_loaded_offerings
+    model: bridge_fund_offering
+    given:
+      - input: ref('dim_private_fund')
+        rows:
+          - {fund_id: a, newest_filing_id: 2}
+          - {fund_id: b, newest_filing_id: 2}
+      - input: ref('stg_form_adv__private_funds')
+        rows:
+          - {filing_id: 1, fund_id: a, reference_id: 10}
+          - {filing_id: 2, fund_id: a, reference_id: 20}
+          - {filing_id: 2, fund_id: b, reference_id: 21}
+      - input: ref('stg_form_adv__form_d_numbers')
+        rows:
+          - {filing_id: 1, reference_id: 10, file_number: 021-old}
+          - {filing_id: 2, reference_id: 20, file_number: 021-shared}
+          - {filing_id: 2, reference_id: 20, file_number: 021-second}
+          - {filing_id: 2, reference_id: 21, file_number: 021-shared}
+          - {filing_id: 2, reference_id: 21, file_number: 021-not-loaded}
+      - input: ref('fct_offering')
+        rows:
+          - {file_number: 021-old}
+          - {file_number: 021-shared}
+          - {file_number: 021-second}
+    expect:
+      rows:
+        - {fund_id: a, file_number: 021-shared}
+        - {fund_id: a, file_number: 021-second}
+        - {fund_id: b, file_number: 021-shared}
   - name: snapshot_marks_one_current_row_per_fund
     model: fct_fund_snapshot
     given:

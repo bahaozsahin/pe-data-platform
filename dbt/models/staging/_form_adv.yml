@@ -16,6 +16,10 @@ sources:
         identifier: form_adv__ia_schedule_d_7b1
       - name: era_schedule_d_7b1
         identifier: form_adv__era_schedule_d_7b1
+      - name: ia_schedule_d_7b1a22
+        identifier: form_adv__ia_schedule_d_7b1a22
+      - name: era_schedule_d_7b1a22
+        identifier: form_adv__era_schedule_d_7b1a22
 
 models:
   - name: stg_form_adv__filings
@@ -51,6 +55,9 @@ models:
       - name: fund_id
         description: The SEC's number for the fund, such as 805-1234567890.
         data_tests: [not_null]
+      - name: reference_id
+        description: Connects the fund to the other tables of the same filing.
+        data_tests: [not_null]
       - name: fund_name
         data_tests: [not_null]
       - name: fund_type
@@ -67,6 +74,20 @@ models:
                   - Venture Capital Fund
                   - Other Private Fund
       - name: gross_asset_value
+        data_tests: [not_null]
+
+  - name: stg_form_adv__form_d_numbers
+    description: >
+      One row per Form D file number that a filing reports for a fund, from Section 7.B.(1)
+      question 22. The key is all three columns. Advisers type the number, so it can be wrong.
+    columns:
+      - name: filing_id
+        data_tests: [not_null]
+      - name: reference_id
+        description: The fund, as numbered inside the filing.
+        data_tests: [not_null]
+      - name: file_number
+        description: SEC file number of the offering, such as 021-123456.
         data_tests: [not_null]
 
 unit_tests:
