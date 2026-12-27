@@ -105,6 +105,54 @@ GROUP BY fund_type
 ORDER BY funds DESC;
 ```
 
+## Which offerings lead back to an adviser?
+
+Funds report their Form D numbers on Form ADV, which connects the two sources. It works for 52% of the
+fund offerings that started in 2025 and 13% of those from 2026. Most advisers update
+Form ADV once a year, so newer offerings are linked later.
+
+```sql
+SELECT extract(year FROM notice_filing_date) AS year, count(*) AS new_fund_offerings,
+       round(100.0 * count(*) FILTER (WHERE file_number IN (
+           SELECT file_number FROM marts.bridge_fund_offering)) / count(*), 1) AS percent_linked
+FROM marts.fct_offering
+WHERE notice_filing_date IS NOT NULL AND investment_fund_type IS NOT NULL
+GROUP BY year
+ORDER BY year;
+```
+
+`IN` matters here. Several funds can share one offering, so a join would
+[count it more than once](architecture.md#funds-and-their-offerings).
+
+## Did funds that had sold nothing get money later?
+
+4,348 new private equity offerings reported zero and never filed an update. 1,395 of them lead to a
+fund on Form ADV, and for 1,262 of those the fund reported assets after the offering was filed. That
+suggests many did raise money, but it is not proof: a fund can have had assets before, and assets
+can include money that investors promised but have not paid in.
+
+```sql
+WITH started_at_zero AS (
+    SELECT o.file_number, f.filing_date
+    FROM marts.fct_filing f
+    JOIN marts.fct_offering o USING (file_number)
+    WHERE NOT f.is_amendment AND f.total_amount_sold = 0 AND o.filing_count = 1
+      AND f.investment_fund_type = 'Private Equity Fund'
+),
+later AS (
+    SELECT file_number, max(gross_asset_value) AS assets
+    FROM started_at_zero z
+    JOIN marts.bridge_fund_offering USING (file_number)
+    JOIN marts.fct_fund_snapshot s USING (fund_id)
+    WHERE s.filing_date > z.filing_date
+    GROUP BY file_number
+)
+SELECT count(*) AS never_updated, count(assets) AS linked_to_a_fund,
+       count(*) FILTER (WHERE assets > 0) AS fund_reported_assets
+FROM started_at_zero
+LEFT JOIN later USING (file_number);
+```
+
 ## Follow one number back to the SEC
 
 From 2025-Q1 through 2026-Q3, one coal mining notice reported $507M sold. This query traces the

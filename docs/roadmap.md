@@ -41,9 +41,9 @@ those funds list the number of their Form D filing, which connects the two sourc
 
 **Link funds to Form D**
 
-- [ ] Clean the fund-to-filing table and build `bridge_fund_offering` from the Form D numbers that funds report
-- [ ] Show how many funds match, how many do not, and which matches are unclear
-- [ ] Make sure the link can never count an amount twice
+- [x] Clean the fund-to-filing table and build `bridge_fund_offering` from the Form D numbers that funds report
+- [x] Show [how many numbers match](architecture.md#funds-and-their-offerings), how many do not, and why
+- [x] Show how to add up linked amounts without counting an offering twice
 
 **Show it**
 

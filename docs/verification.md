@@ -235,6 +235,14 @@ On 2026-12-27 `dbt_form_adv_job` ran on a copy of the 23 loaded months, 2025-01 
 - **Form D does not need it.** `dbt_job` passed in a database that never loaded Form ADV.
 - **A broken rule stops the job.** A forced failure in the last test ended the run as failed.
 
+The link to Form D was added and checked the same day, on a copy of the same data:
+
+- **Every link was recomputed.** A separate Python script read the SEC's original zip files and got the
+  same 24,129 pairs of fund and offering, with the same checksum.
+- **The names agree.** An adviser types the number, so it could point to a stranger. In about 95% of the
+  linked pairs, the first five letters of the fund's name and the issuer's name are the same.
+- **Without Form D** the job built every other table and failed on the link, as [documented](operations.md#add-form-adv).
+
 ## Daily schedules
 
 The three schedules that existed then were turned on in a test copy, with their start times moved

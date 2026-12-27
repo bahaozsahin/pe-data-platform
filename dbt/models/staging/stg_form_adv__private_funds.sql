@@ -3,6 +3,7 @@
 select
     {{ clean('FilingID') }}::bigint as filing_id,
     {{ clean('Fund ID') }} as fund_id,
+    {{ clean('ReferenceID') }}::bigint as reference_id,
     {{ clean('Fund Name') }} as fund_name,
     {{ clean('Fund Type') }} as fund_type,
     {{ clean('Fund Type Other') }} as fund_type_other,

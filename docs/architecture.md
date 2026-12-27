@@ -105,6 +105,7 @@ every model that needs it runs in its own job.
 | `stg_form_d__offerings` | One filing with its reported amounts | `accession_number` |
 | `stg_form_adv__filings` | One filing with the adviser that sent it | `filing_id` |
 | `stg_form_adv__private_funds` | One private fund listed in a filing | `filing_id`, `fund_id` |
+| `stg_form_adv__form_d_numbers` | One Form D number that a filing reports for a fund | `filing_id`, `reference_id`, `file_number` |
 
 - Trim text and turn blanks into `NULL`. Keep every row and its source period, file and version.
 - Left-pad CIKs to 10 digits.
@@ -171,6 +172,7 @@ Which filings each measure of `fct_filing` uses:
 | `fct_fund_snapshot` | One private fund in one filing | `filing_id`, `fund_id` |
 | `dim_adviser` | One adviser, as in its newest filing | `crd_number` |
 | `dim_private_fund` | One private fund, as in the newest filing that lists it | `fund_id` |
+| `bridge_fund_offering` | One private fund and one of its loaded Form D offerings | `fund_id`, `file_number` |
 
 - **Add up assets with `is_current`.** An adviser repeats its funds in every filing. One row per fund
   is current: the one in the newest filing of its adviser. A fund that the adviser no longer lists
@@ -182,6 +184,29 @@ Which filings each measure of `fct_filing` uses:
 - **Silent advisers.** Advisers must file every year, but the files do not say who left. 0.4% of
   current assets come from filings older than 15 months. Filter on `filing_date` to drop them.
 - **Gross assets are not net assets.** They include borrowed money, which is large for hedge funds.
+
+#### Funds and their offerings
+
+Form ADV asks each fund for the file numbers of its Form D offerings. `bridge_fund_offering` uses
+the numbers in the newest filing that lists the fund, so a corrected number replaces the old one.
+By November 2026 funds reported 100,071 numbers:
+
+| Reported number | Links | |
+|---|---:|---|
+| Matches a loaded offering | 24,129 | 22,210 funds and 22,595 offerings, in the bridge |
+| Older than the first loaded notice | 71,254 | The offering began before 2025 and has no later amendment |
+| Newer than the last loaded notice | 447 | About 140 were probably filed after 2026-Q3. The others are far above any number in use, so probably typing errors. |
+| Unusual length | 4,241 | Such as `021-14339501`. Not guessed, because the right number is unclear. |
+
+Every number between the first and last loaded notice was found. The numbers without a match stay in
+`stg_form_adv__form_d_numbers`.
+
+- **Never add up amounts through the bridge.** 775 offerings belong to several funds and 1,616 funds
+  have several offerings. A join would give $11.8 trillion sold instead of $8.7 trillion. Select the
+  offerings with `file_number IN (SELECT file_number FROM marts.bridge_fund_offering)`.
+- **No link does not mean no adviser.** Most advisers update Form ADV once a year, so new offerings
+  get their link later. Some advisers do not file with the SEC at all.
+- **Run order.** The bridge is built by `dbt_form_adv_job` and needs `fct_offering` from `dbt_job`.
 
 ### Fundraising dashboard
 
@@ -268,12 +293,11 @@ file sources), `dbt.py`, `dbt_form_adv.py`, and later `entity_resolution.py`. La
 
 ## Data model
 
-The [Form D](#form-d-marts) and [Form ADV](#form-adv-marts) marts are built. The tables below are
-planned and will connect the two. See the [roadmap](roadmap.md).
+The [Form D](#form-d-marts) and [Form ADV](#form-adv-marts) marts are built. This table is
+planned. See the [roadmap](roadmap.md).
 
 | Table | Grain | From |
 |---|---|---|
-| `bridge_fund_offering` | fund × Form D offering (file number) | `*_schedule_d_7b1a22` (`FilingID`, `ReferenceID` → file number) |
 | `dim_entity` | one resolved real-world entity | Splink clusters over advisers, funds and issuers |
 
 Grains and keys are confirmed against real data when each staging model is built.
