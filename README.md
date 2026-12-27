@@ -255,7 +255,7 @@ and empty storage:
 | Is it safe to run again? | The repeat downloaded no archives and rewrote no source rows |
 | Does it recover? | A simulated run reported two failed files. The next run fetched just those two. |
 
-The adviser and fund tables came later. A [separate script](docs/verification.md#adviser-and-fund-tables)
+The adviser and fund tables came later. A [separate check](docs/verification.md#adviser-and-fund-tables)
 recomputed them from the raw rows, and every fund and amount matched.
 
 Two things are not proven yet: the daily schedules have not run unattended for days in a row, and
