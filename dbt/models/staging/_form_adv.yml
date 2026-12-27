@@ -1,0 +1,88 @@
+version: 2
+
+sources:
+  - name: form_adv
+    schema: bronze
+    config:
+      # All tables of a source are loaded by one Dagster asset.
+      meta: {dagster: {asset_key: [pg_bronze_form_adv]}}
+    tables:
+      # "ia" files hold registered advisers, "era" files hold exempt reporting advisers.
+      - name: ia_adv_base_a
+        identifier: form_adv__ia_adv_base_a
+      - name: era_adv_base
+        identifier: form_adv__era_adv_base
+      - name: ia_schedule_d_7b1
+        identifier: form_adv__ia_schedule_d_7b1
+      - name: era_schedule_d_7b1
+        identifier: form_adv__era_schedule_d_7b1
+
+models:
+  - name: stg_form_adv__filings
+    description: >
+      One row per Form ADV filing with the adviser that sent it. Contact names, phone
+      numbers and emails stay in bronze.
+    columns:
+      - name: filing_id
+        data_tests: [unique, not_null]
+      - name: crd_number
+        description: The adviser's number in the FINRA registry. It survives a change of name or status.
+        data_tests: [not_null]
+      - name: adviser_type
+        description: Exempt advisers file a shorter form without assets or employees.
+        data_tests:
+          - accepted_values: {arguments: {values: [Registered, Exempt reporting]}}
+      - name: legal_name
+        data_tests: [not_null]
+      - name: country
+        description: Null when the adviser keeps its address private.
+      - name: filing_date
+        data_tests: [not_null]
+
+  - name: stg_form_adv__private_funds
+    description: >
+      One row per private fund listed in a filing, from Schedule D Section 7.B.(1). The key
+      is filing_id plus fund_id.
+    columns:
+      - name: filing_id
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_form_adv__filings'), field: filing_id}}
+      - name: fund_id
+        description: The SEC's number for the fund, such as 805-1234567890.
+        data_tests: [not_null]
+      - name: fund_name
+        data_tests: [not_null]
+      - name: fund_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - Hedge Fund
+                  - Liquidity Fund
+                  - Private Equity Fund
+                  - Real Estate Fund
+                  - Securitized Asset Fund
+                  - Venture Capital Fund
+                  - Other Private Fund
+      - name: gross_asset_value
+        data_tests: [not_null]
+
+unit_tests:
+  - name: filings_read_every_date_format_and_count_once
+    model: stg_form_adv__filings
+    given:
+      - input: source('form_adv', 'ia_adv_base_a')
+        rows:
+          - {FilingID: "1", DateSubmitted: "01/31/2025 06:53:49 PM", 5F2c: "100"}
+          - {FilingID: "2", DateSubmitted: "2/6/2025 16:10", 5F2c: ""}
+      - input: source('form_adv', 'era_adv_base')
+        rows:
+          - {FilingID: "2", DateSubmitted: "2/6/2025"}
+          - {FilingID: "3", DateSubmitted: "12/9/2025"}
+    expect:
+      rows:
+        - {filing_id: 1, filing_date: 2025-01-31, adviser_type: Registered, regulatory_assets: 100}
+        - {filing_id: 2, filing_date: 2025-02-06, adviser_type: Registered, regulatory_assets: null}
+        - {filing_id: 3, filing_date: 2025-12-09, adviser_type: Exempt reporting, regulatory_assets: null}

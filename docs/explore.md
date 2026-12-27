@@ -53,6 +53,43 @@ FROM marts.fct_offering
 WHERE notice_amount_sold = 0;
 ```
 
+## How much do private funds hold?
+
+This needs [Form ADV](operations.md#add-form-adv). By November 2026, advisers listed 43,379 private
+equity funds with $12.0 trillion and 15,733 hedge funds with $17.7 trillion, borrowed money included.
+`is_current` keeps one row per fund.
+
+```sql
+SELECT fund_type, count(*) AS funds, count(DISTINCT crd_number) AS advisers,
+       round(sum(gross_asset_value) / 1e9) AS billions
+FROM marts.fct_fund_snapshot
+JOIN marts.dim_private_fund USING (fund_id)
+WHERE is_current
+GROUP BY fund_type
+ORDER BY billions DESC;
+```
+
+## Did the same funds grow?
+
+This compares the last filing of 2025 with the last one of 2026, for funds listed in both years.
+Venture capital funds report 15% more and private equity funds 7% more. New and closed funds are left out.
+
+```sql
+WITH yearly AS (
+    SELECT DISTINCT ON (fund_id, year) fund_id, year, gross_asset_value
+    FROM marts.fct_fund_snapshot, extract(year FROM filing_date) AS year
+    ORDER BY fund_id, year, filing_date DESC, filing_id DESC
+)
+SELECT fund_type, count(*) AS funds,
+       round(100 * (sum(b.gross_asset_value) / sum(a.gross_asset_value) - 1), 1) AS percent_change
+FROM yearly a
+JOIN yearly b USING (fund_id)
+JOIN marts.dim_private_fund USING (fund_id)
+WHERE a.year = 2025 AND b.year = 2026
+GROUP BY fund_type
+ORDER BY funds DESC;
+```
+
 ## Follow one number back to the SEC
 
 From 2025-Q1 through 2026-Q3, one coal mining notice reported $507M sold. This query traces the

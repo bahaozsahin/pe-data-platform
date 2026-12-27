@@ -6,7 +6,7 @@ Commands for running, checking and repairing the pipeline. Start with the
 
 | Task | Section |
 |---|---|
-| Refresh the data or add Form ADV | [Load new data](#load-new-data) |
+| Refresh the data or add Form ADV | [Load new data](#load-new-data), [Form ADV](#add-form-adv) |
 | Fix a problem | [Troubleshooting](#troubleshooting) |
 | Change dbt models or the dashboard | [dbt](#change-dbt-models), [dashboard](#change-the-dashboard) |
 | Change the warehouse schema | [Migrations](#warehouse-migrations) |
@@ -27,12 +27,19 @@ docker compose exec dagster-webserver dagster job execute -m pe_platform.definit
 ```
 
 Use **Refresh dashboard** in Superset to bypass cached results. Reimporting the
-dashboard overwrites local edits. The optional adviser load runs independently. It adds about
-10 million rows of Form ADV, which the dashboard does not use yet.
+dashboard overwrites local edits.
+
+### Add Form ADV
+
+This adds the [adviser and fund tables](architecture.md#form-adv-marts). It is optional and
+independent of Form D. The first job loads about 10 million rows, which the dashboard does not use yet.
 
 ```sh
 docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j form_adv_job
+docker compose exec dagster-webserver dagster job execute -m pe_platform.definitions -j dbt_form_adv_job
 ```
+
+### Schedules and failed files
 
 For daily runs, enable the schedules in Dagster under **Automation**. They start disabled.
 
@@ -60,7 +67,8 @@ SeaweedFS also serves its S3 API on http://localhost:8333, with `S3_ACCESS_KEY` 
 | A run names failed files | Check the [file counts](#load-new-data). Start a fresh source job to retry discovery and downloads. |
 | A new run stays queued after a crash | Cancel the dead runs in Dagster under **Runs**, or wait. They end after three hours. |
 | `Set SEC_USER_AGENT in .env` | Do step 2 of the [quick start](../README.md#try-it), then run `docker compose --profile bi up -d`. |
-| `dbt_job` fails a test | A model can already be replaced when its test fails. Dependent builds are skipped. Check the failed rule, fix the cause and rerun. |
+| A dbt job fails a test | A model can already be replaced when its test fails. Dependent builds are skipped. Check the failed rule, fix the cause and rerun. |
+| The dashboard import in Git Bash says `Missing data for required field` | Git Bash changes `/app/dashboards` to a Windows path. Put `MSYS_NO_PATHCONV=1` in front of the command. |
 | The dashboard shows old numbers | Charts are remembered for an hour. Use **Refresh dashboard**. |
 | The data looks wrong | [Check it, then repair it](#verify-loaded-data). |
 | A migration fails | [Read its log and try again](#warehouse-migrations). |
@@ -75,7 +83,7 @@ The dbt project is part of the image. After changing it or pulling a new version
 [dashboard import](../README.md#try-it) too.
 
 Each run also records rows, missing values and the newest quarter in the `source_periods`
-check of each staging table. It [warns about unusual values](architecture.md#source-period-tracking)
+check of each Form D staging table. It [warns about unusual values](architecture.md#source-period-tracking)
 and never blocks a build.
 
 ## Change the dashboard
