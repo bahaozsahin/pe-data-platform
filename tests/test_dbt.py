@@ -34,8 +34,9 @@ OFFERING = {"ISAMENDMENT": "false", "PREVIOUSACCESSIONNUMBER": "",
 ADVISER = {"FilingID": "1", "1E1": "100", "1D": "801-1", "1A": "Adviser LLC", "1B1": "Adviser",
            "1F1-City": "X", "1F1-State": "NY", "1F1-Country": "United States",
            "DateSubmitted": "3/28/2025"}
-FUND = {"FilingID": "1", "ReferenceID": "9", "Fund ID": "805-0000000001", "Fund Name": "Fund", "Fund Type": "Hedge Fund",
-        "Fund Type Other": "", "State": "Delaware", "Country": "United States",
+FUND = {"FilingID": "1", "ReferenceID": "9", "Fund ID": "805-0000000001", "Fund Name": "Fund",
+        "Fund Type": "Hedge Fund", "Fund Type Other": "", "State": "Delaware",
+        "Country": "United States",
         "3(c)(1) Exclusion": "N", "3(c)(7) Exclusion": "Y", "Master Fund": "N", "Feeder Fund": "N",
         "Master Fund ID": "", "Fund of Funds": "N", "Gross Asset Value": "100",
         "Minimum Investment": "0", "Owners": "5"}

@@ -152,7 +152,6 @@ erDiagram
     dim_adviser ||--o{ fct_fund_snapshot : "reports"
     dim_private_fund ||--|{ fct_fund_snapshot : "is described by"
     dim_private_fund ||--o{ bridge_fund_offering : "raises through"
-    bridge_fund_offering }o--|| fct_offering : "links to Form D"
 
     dim_adviser {
         text crd_number PK
@@ -178,10 +177,9 @@ erDiagram
         text fund_id PK, FK
         text file_number PK, FK
     }
-    fct_offering {
-        text file_number PK
-    }
 ```
+
+`bridge_fund_offering` connects each fund to its offerings in the Form D tables above.
 
 Form ADV is [an optional download](docs/operations.md#add-form-adv) of 10 million rows, and the
 dashboard does not show it yet. That is [the next step](docs/roadmap.md). The [architecture](docs/architecture.md#models) explains when to use
