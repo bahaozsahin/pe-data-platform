@@ -76,6 +76,7 @@ SeaweedFS also serves its S3 API on http://localhost:8333, with `S3_ACCESS_KEY` 
 | The private funds dashboard says `relation "marts.fct_fund_snapshot" does not exist` | It needs Form ADV. [Add it](#add-form-adv), then use **Refresh dashboard**. |
 | A chart says `could not resize shared memory segment` | The database container is older than this fix. Run `docker compose --profile bi up -d`. |
 | The dashboard shows old numbers | Charts are remembered for an hour. Use **Refresh dashboard**. |
+| After **Clear all**, a filter ignores the value you just cleared | This is a [bug in Superset 6.1.0](https://github.com/apache/superset/issues/44530). Pick another value first, or reload the page. To avoid it, remove values with their **×**. |
 | The data looks wrong | [Check it, then repair it](#verify-loaded-data). |
 | A migration fails | [Read its log and try again](#warehouse-migrations). |
 
