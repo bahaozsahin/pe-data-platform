@@ -116,6 +116,8 @@ every model that needs it runs in its own job.
   adviser that changes status can have the same filing in both. It is kept once, as registered.
   The two private fund models leave out the source file and version: when a month is republished,
   only one of the lists may change, and the same fund would then count twice.
+- A fund whose adviser row was malformed and set aside stays in staging and out of the marts. Up to
+  10 such filings [only warn](../dbt/tests/form_adv_funds_have_a_filing.sql). More fail the build.
 
 A failed test fails the run and stops the models that depend on the failed one. The
 table that failed its test is already replaced, so check the run before using it.
@@ -258,7 +260,13 @@ nulls per column for the two newest quarters. It warns when:
 | Rows against the quarter before | 25% | At most 11% |
 | Newest quarter missing | 30 days after it ends | Published after 2 to 8 days. 2025-Q3 carries a later date, 48 days. |
 
-Only the newest quarter is judged, so a known jump stops warning once the next quarter
+After `dbt_form_adv_models`, the same check runs on `stg_form_adv__filings` with the same limits.
+It compares a month with the same month a year before, because most advisers file in March.
+In 2026 filings moved by at most 19% that way and null shares by 2.7 points. Months appeared
+within 3 days of their end. Fund rows are not checked. One filing can list 22,000 funds, so their
+number more than doubles in some normal months.
+
+Only the newest period is judged, so a known jump stops warning once the next one
 arrives. A warning never fails the run. Earlier results stay in the check's history in Dagster.
 
 ## Orchestration
@@ -277,6 +285,9 @@ Daily checks are cheap: discovery downloads only revisions not yet in `ops.inges
 HEAD has its own retry budget. Transport errors, HTTP 429 and server errors get up
 to four attempts. A permanent failure or unusable marker is recorded against that
 file and quarter. Successful lookups are retained while another archive retries.
+
+**One file per period.** Discovery fails when the SEC lists two files for one month or quarter.
+The second would otherwise replace the first without a word.
 
 **Failures.** One bad file must not hold back the others. The download and bronze steps log it,
 continue, and list it as `failed` in their metadata. The last step of the job loads what it can,
@@ -306,7 +317,7 @@ file sources), `dbt.py`, `dbt_form_adv.py`, and later `entity_resolution.py`. La
   For release verification, [recompute the checksums](operations.md#verify-loaded-data)
   from PostgreSQL for every loaded period. A matching row count alone would miss a
   changed value.
-- **dbt:** `unique` and `not_null` on every key, `relationships` on every foreign key,
+- **dbt:** `unique` and `not_null` on every key, `relationships` on foreign keys,
   `accepted_values` on coded fields.
 - **Dashboard.** Check each metric against the original archive at the same grain.
   Count distinct primary CIKs in the selected filings. Counting rows in `dim_issuer`

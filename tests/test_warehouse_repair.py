@@ -2,7 +2,7 @@ import pyarrow as pa
 import pytest
 from psycopg import sql
 
-from pe_platform.assets import common
+from pe_platform.assets import warehouse_load
 from pe_platform.definitions import defs
 from pe_platform.warehouse import audit
 from pe_platform.warehouse.load_manager import manage_load
@@ -93,8 +93,7 @@ def test_repair_needs_a_load_and_no_replay_target(damaged):
 
 
 def test_job_previews_then_repairs(damaged, monkeypatch):
-    monkeypatch.setitem(common.BRONZE_FORMATS, damaged, (None, ","))
-    monkeypatch.setitem(common._PERIODS, damaged, "01")
+    monkeypatch.setitem(warehouse_load.PERIODS, damaged, "01")
 
     def run(**options):
         config = {"source": damaged, "period": "01", "repair": True, **options}

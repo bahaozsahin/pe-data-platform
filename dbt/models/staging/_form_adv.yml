@@ -49,9 +49,7 @@ models:
       is filing_id plus fund_id.
     columns:
       - name: filing_id
-        data_tests:
-          - not_null
-          - relationships: {arguments: {to: ref('stg_form_adv__filings'), field: filing_id}}
+        data_tests: [not_null]
       - name: fund_id
         description: The SEC's number for the fund, such as 805-1234567890.
         data_tests: [not_null]

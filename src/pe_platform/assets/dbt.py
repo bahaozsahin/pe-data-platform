@@ -59,7 +59,7 @@ def period_profile(conn, model: str) -> list[dict]:
 
 
 def unusual(profile: list[dict], expected_period: str) -> list[str]:
-    """Compare the newest period with the one before it and with the calendar."""
+    """Compare the last two periods with each other and the newest one with the calendar."""
     if not profile:
         return ["no rows"]
     *_, newest = profile
@@ -78,27 +78,34 @@ def unusual(profile: list[dict], expected_period: str) -> list[str]:
     return found
 
 
-@dg.multi_asset_check(specs=[dg.AssetCheckSpec("source_periods", asset=m) for m in FORM_D_MODELS])
-def form_d_source_periods():
-    """Record rows, null rates and the newest quarter. Unusual values warn, they never block."""
+def source_periods(model: str, months: int, period_format: str, *, yearly=False):
+    """Record rows, null rates and the newest period. Unusual values warn, they never block."""
     with storage.warehouse() as conn:
         expected = conn.execute(
-            "SELECT to_char(current_date - %s - interval '3 months', 'YYYY-\"Q\"Q') AS period",
-            (PUBLISHED_WITHIN_DAYS,),
+            "SELECT to_char(current_date - %s - make_interval(months => %s), %s) AS period",
+            (PUBLISHED_WITHIN_DAYS, months, period_format),
         ).fetchone()["period"]
-        for model in FORM_D_MODELS:
-            profile = period_profile(conn, model)
-            found = unusual(profile, expected)
-            yield dg.AssetCheckResult(
-                asset_key=model, check_name="source_periods", passed=not found,
-                severity=dg.AssetCheckSeverity.WARN,
-                metadata={
-                    "unusual": found,
-                    "newest_period": profile[-1]["period"] if profile else "none",
-                    "rows": {p["period"]: p["rows"] for p in profile},
-                    "null_percent": {p["period"]: p["null_percent"] for p in profile[-2:]},
-                },
-            )
+        profile = period_profile(conn, model)
+    # A yearly source is compared with the same month of the year before.
+    compared = [p for p in profile if not yearly or p["period"][4:] == profile[-1]["period"][4:]]
+    found = unusual(compared, expected)
+    return dg.AssetCheckResult(
+        asset_key=model, check_name="source_periods", passed=not found,
+        severity=dg.AssetCheckSeverity.WARN,
+        metadata={
+            "unusual": found,
+            "newest_period": profile[-1]["period"] if profile else "none",
+            "rows": {p["period"]: p["rows"] for p in profile},
+            "null_percent": {p["period"]: p["null_percent"] for p in compared[-2:]},
+        },
+    )
+
+
+@dg.multi_asset_check(specs=[dg.AssetCheckSpec("source_periods", asset=m) for m in FORM_D_MODELS])
+def form_d_source_periods():
+    """Compare the newest quarter with the one before it."""
+    for model in FORM_D_MODELS:
+        yield source_periods(model, 3, 'YYYY-"Q"Q')
 
 
 assets = [dbt_models]

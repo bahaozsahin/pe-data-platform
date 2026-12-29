@@ -66,6 +66,14 @@ def adv_headers() -> dict[str, str]:
     return {"User-Agent": "pe-data-platform/1.0"}
 
 
+def _one_file_per_period(periods: list[tuple[str, str]]) -> None:
+    """Each period holds one file, so a second one would silently replace the first."""
+    names = {}
+    for period, name in periods:
+        if names.setdefault(period, name) != name:
+            raise ValueError(f"Two files for {period}: {names[period]} and {name}")
+
+
 def parse_adv_catalogue(catalogue: dict, start_year: int) -> list[RemoteFile]:
     found = []
     for year, entry in catalogue["advFilingData"].items():
@@ -92,6 +100,7 @@ def parse_adv_catalogue(catalogue: dict, start_year: int) -> list[RemoteFile]:
             )
     if not found:
         raise ValueError("ADV catalogue contained no files; its format may have changed")
+    _one_file_per_period([(f.period, f.name) for f in found])
     return sorted(found, key=lambda f: f.period)
 
 
@@ -111,6 +120,7 @@ def parse_form_d_links(html: str, start_year: int) -> list[tuple[str, str, str]]
             links[name] = (name, f"{match[1]}-Q{match[2]}", urljoin(FORM_D_PAGE, href))
     if not links:
         raise ValueError("No Form D archives found; the page layout may have changed")
+    _one_file_per_period([(period, name) for name, period, _ in links.values()])
     return sorted(links.values(), key=lambda link: link[1])
 
 
