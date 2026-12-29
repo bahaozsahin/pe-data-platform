@@ -74,7 +74,9 @@ def warehouse(connect):
     with connect() as conn:
         for table, rows in BRONZE.items():
             period = "2025-03" if table.startswith("form_adv") else "2025-Q1"
-            rows = [r | {"_source_file": "f", "_source_version": "A", "_period": period}
+            # The registered list was republished, the exempt list kept its older version.
+            version = "B" if "__ia_" in table else "A"
+            rows = [r | {"_source_file": "f", "_source_version": version, "_period": period}
                     for r in rows]
             name = sql.Identifier("bronze", table)
             columns = [sql.Identifier(c) for c in rows[0]]
