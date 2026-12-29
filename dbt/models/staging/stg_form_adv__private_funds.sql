@@ -1,4 +1,5 @@
 -- UNION drops the exact copies of filings that appear in both adviser lists.
+-- The archive version stays out: a republished month can replace one list and keep the other.
 {% for advisers in ['ia', 'era'] %}
 select
     {{ clean('FilingID') }}::bigint as filing_id,
@@ -18,9 +19,7 @@ select
     {{ clean('Gross Asset Value') }}::numeric as gross_asset_value,
     {{ clean('Minimum Investment') }}::numeric as minimum_investment,
     {{ clean('Owners') }}::integer as owner_count,
-    _period as source_period,
-    _source_file as source_file,
-    _source_version as source_version
+    _period as source_period
 from {{ source('form_adv', advisers ~ '_schedule_d_7b1') }}
 {{ 'union' if not loop.last }}
 {% endfor %}

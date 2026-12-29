@@ -114,6 +114,8 @@ every model that needs it runs in its own job.
 - Leave out free-text explanations, street addresses, phone numbers and fee columns until a mart needs them.
 - Form ADV comes as one set of files for registered advisers and one for exempt advisers. An
   adviser that changes status can have the same filing in both. It is kept once, as registered.
+  The two private fund models leave out the source file and version: when a month is republished,
+  only one of the lists may change, and the same fund would then count twice.
 
 A failed test fails the run and stops the models that depend on the failed one. The
 table that failed its test is already replaced, so check the run before using it.
