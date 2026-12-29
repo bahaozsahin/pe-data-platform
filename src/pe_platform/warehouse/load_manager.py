@@ -13,7 +13,7 @@ from pe_platform.warehouse.loader import (
     UncertainLoadCommit,
     execute_load,
 )
-from pe_platform.warehouse.manager import manage_schema, try_schema_lock
+from pe_platform.warehouse.manager import manage_schema, wait_for_schema_lock
 from pe_platform.warehouse.planner import PlanningError, Revision, plan_load
 from pe_platform.warehouse.recovery import UnresolvedLoadCommit, reconcile_commit
 from pe_platform.warehouse.retry import MAX_ATTEMPTS, Busy, backoff, retryable
@@ -94,7 +94,7 @@ def _session(statement_timeout_ms: int):
 
 
 def _lock(conn, source: str, period: str) -> None:
-    if not try_schema_lock(conn, shared=True):
+    if not wait_for_schema_lock(conn, shared=True):
         raise LoadBusy(f"Bronze schema busy for {source}/{period}")
     acquired = conn.execute(
         "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired",

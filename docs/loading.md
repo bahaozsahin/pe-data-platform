@@ -265,12 +265,14 @@ applies only to schema preparation. Data is replaced later, in one
 The [schema manager](../src/pe_platform/warehouse/manager.py) pins the requested
 revision or resolves the latest published filename and version once before lock
 acquisition. A newer publication during backoff cannot redirect the run. An
-explicit replay is identified separately in the result.
+explicit replay names its own revision.
 
-Each attempt opens a dedicated autocommit connection and tries the session advisory
-lock `warehouse:bronze:schema` without waiting. All managed tables and indexes share
-one namespace. The lock spans the executor's fresh planning snapshot, independent
-table commits and final catalog check. Closing the connection releases it before
+Each attempt opens a dedicated autocommit connection and asks for the session advisory
+lock `warehouse:bronze:schema` four times a second for up to 20 seconds. The slowest
+real load held it for 10 seconds. Polling is deliberate: a waiting exclusive request
+would turn away every new loader. All managed tables and indexes share one namespace.
+The lock spans the executor's fresh planning snapshot, independent table commits and
+final catalog check. Closing the connection releases it before
 backoff. Previews and ordinary readers do not acquire this lock. PostgreSQL still
 takes physical locks for DDL, and manual changes can bypass advisory locking.
 
@@ -286,15 +288,13 @@ check those IDs against the run ID, source, filename and version.
 
 | Evidence | Recovery |
 |---|---|
-| All pending IDs present | Count the recovered commit and verify the physical catalog. |
+| All pending IDs present | Verify the physical catalog. |
 | None present | Replan from current history. Skip compatible work committed by another run. |
 | Partial transaction, missing confirmed IDs or physical drift | Stop for investigation. |
 | Last execution attempt ends with pending IDs | Allow one fresh read-only reconciliation session. Fail explicitly if the outcome cannot be established. |
 
 Success requires the pinned schema plan to be `ready` with no outstanding actions.
-Read committed event IDs, change counts and DDL duration from the ledger across
-all attempts. Report attempts, lock conflicts, scheduled backoff, recovered commits
-and elapsed time separately.
+The [ledger](#bronze-schema-audit) holds every committed change with its run ID and duration.
 
 ### Bronze schema audit
 
@@ -361,13 +361,14 @@ for coordinated loads. Preview the plan, run the [schema manager](#schema-lockin
 if required and validate local files before taking either load lock. DDL targets
 the previewed revision. An ordinary data load still follows the latest publication.
 
-On a dedicated autocommit session, try two session advisory locks in order.
+On a dedicated autocommit session, take two session advisory locks in order.
 
 1. Shared `warehouse:bronze:schema` allows concurrent loaders and excludes managed DDL.
 2. Exclusive `warehouse:bronze:load:{source}:{period}` admits one writer for that period.
 
-Both acquisitions are nonblocking. Keep the same session for a fresh read-only
-plan and the separate atomic transaction. Closing it releases both locks on
+The first is asked for repeatedly for up to 20 seconds, so a load waits for new tables
+instead of failing. The second is tried once per attempt. Keep the same session for a
+fresh read-only plan and the separate atomic transaction. Closing it releases both locks on
 success, conflict or failure. Connection setup allows five seconds, physical
 lock waits two seconds and statements 120 seconds by default (`statement_timeout_ms`).
 Ordinary readers and lake publishers do not acquire these locks. Manual SQL can bypass them.

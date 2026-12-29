@@ -1,16 +1,18 @@
 """Manual single-period warehouse loads. Preview unless explicitly applied."""
 import json
+import re
 from collections import Counter
 from dataclasses import asdict
 
 import dagster as dg
 
-from pe_platform.assets.common import LOAD_ERRORS, BronzePeriodConfig, load_error
+from pe_platform.assets.common import LOAD_ERRORS, load_error
 from pe_platform.warehouse.load_manager import ManagedLoadResult, manage_load
-from pe_platform.warehouse.planner import LoadAction, dry_run
+from pe_platform.warehouse.planner import LoadAction, Revision, dry_run
 from pe_platform.warehouse.recovery import UnresolvedLoadCommit
 
 assets = []
+PERIODS = {"form_adv": r"[0-9]{4}-(0[1-9]|1[0-2])", "form_d": r"[0-9]{4}-Q[1-4]"}
 
 
 def _execution(result: ManagedLoadResult) -> dict:
@@ -26,8 +28,24 @@ def _execution(result: ManagedLoadResult) -> dict:
     return {**asdict(result.revision), **{key: getattr(result, key) for key in metrics}}
 
 
-class LoadConfig(BronzePeriodConfig):
+class LoadConfig(dg.Config):
+    source: str
+    period: str
+    dry_run: bool = True
+    file_name: str | None = None
+    version: str | None = None
     repair: bool = False
+
+    def target(self) -> Revision | None:
+        if self.source not in PERIODS:
+            raise dg.Failure(f"Unknown source: {self.source}")
+        if not re.fullmatch(PERIODS[self.source], self.period):
+            raise dg.Failure(f"Invalid period for {self.source}: {self.period}")
+        if self.file_name is None and self.version is None:
+            return None
+        if not (self.file_name and self.file_name.strip() and self.version and self.version.strip()):
+            raise dg.Failure("Supply both file_name and version for a replay")
+        return Revision(self.file_name, self.version)
 
 
 @dg.op

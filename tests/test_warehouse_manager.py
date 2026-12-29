@@ -28,7 +28,10 @@ def test_lock_budget_and_pinned_target(connect, source, monkeypatch):
         assert dry_run(source, "01").schema.status == "changes_required"
         with pytest.raises(SchemaBusy):
             manage_schema(source, "01", "blocked")
-        assert len(delays) == 2 and 1 <= delays[0] <= 1.5 and 2 <= delays[1] <= 2.5
+        # Three attempts wait for the lock, with a backoff after the first two.
+        backoffs = [d for d in delays if d != manager.POLL_SECONDS]
+        assert len(backoffs) == 2 and 1 <= backoffs[0] <= 1.5 and 2 <= backoffs[1] <= 2.5
+        assert sum(delays) - sum(backoffs) == 3 * manager.LOCK_WAIT_SECONDS
         assert not events(connect, source)
 
         def release(_):
@@ -36,13 +39,12 @@ def test_lock_budget_and_pinned_target(connect, source, monkeypatch):
             publish(connect, source, "B", {"fund": ["id", "currency"]})
 
         monkeypatch.setattr(manager, "sleep", release)
-        result = manage_schema(source, "01", "pinned")
-    assert result.revision == Revision("jan", "A") and not result.replay
-    assert result.attempts == 2 and result.lock_conflicts == 1
+        manage_schema(source, "01", "pinned")
     assert {e["version"] for e in events(connect, source)} == {"A"}
-    assert manage_schema(source, "01", "latest").columns_added == 1
-    replay = manage_schema(source, "01", "older", replay=result.revision)
-    assert replay.replay and not replay.event_ids
+    manage_schema(source, "01", "latest")
+    assert [e["change_type"] for e in events(connect, source)][2:] == ["add_column"]
+    manage_schema(source, "01", "older", replay=Revision("jan", "A"))
+    assert len(events(connect, source)) == 3
 
 
 def test_reader_timeout_releases_lock_before_retry(connect, source, monkeypatch):
@@ -56,9 +58,9 @@ def test_reader_timeout_releases_lock_before_retry(connect, source, monkeypatch)
             reader.close()
 
         monkeypatch.setattr(manager, "sleep", release)
-        result = manage_schema(source, "01", "retry")
-    assert result.lock_conflicts == 1 and result.columns_added == 1
-    assert len(result.event_ids) == 1 and len(events(connect, source)) == 3
+        manage_schema(source, "01", "retry")
+    assert reader.closed
+    assert [e["change_type"] for e in events(connect, source)][2:] == ["add_column"]
 
 
 def test_second_manager_cannot_enter_between_table_commits(connect, source, monkeypatch):
@@ -74,8 +76,9 @@ def test_second_manager_cannot_enter_between_table_commits(connect, source, monk
         return build(action)
 
     monkeypatch.setattr(prepare, "statement", compete)
-    assert len(manage_schema(source, "01", "owner").event_ids) == 4
-    assert not manage_schema(source, "01", "competitor").event_ids
+    manage_schema(source, "01", "owner")
+    manage_schema(source, "01", "competitor")
+    assert [e["dagster_run_id"] for e in events(connect, source)] == ["owner"] * 4
 
 
 def disconnect(monkeypatch, connect, failures):
@@ -106,22 +109,20 @@ def disconnect(monkeypatch, connect, failures):
 
 
 @pytest.mark.parametrize("failure", ["before", "after"])
-def test_reconcile_second_table_and_count_the_entire_run(connect, source, monkeypatch, failure):
+def test_reconcile_second_table_without_repeating_it(connect, source, monkeypatch, failure):
     publish(connect, source, "B", {"a": ["id"], "b": ["id"], "c": ["id"]})
-    disconnect(monkeypatch, connect, [None, failure])
-    result = manage_schema(source, "01", "recover")
-    audit = events(connect, source)
-    assert result.attempts == 2 and result.reconciled_commits == int(failure == "after")
-    assert result.tables_created == result.indexes_created == 3
-    assert result.event_ids == tuple(e["change_id"] for e in audit)
-    assert result.ddl_ms == sum(e["duration_ms"] for e in audit)
+    failures = [None, failure]
+    disconnect(monkeypatch, connect, failures)
+    manage_schema(source, "01", "recover")
+    assert not failures
+    assert [(e["table_name"], e["change_type"]) for e in events(connect, source)] == [
+        (table, change) for table in "abc" for change in ("create_table", "create_index")]
 
 
 def test_another_run_can_finish_during_backoff(connect, source, monkeypatch):
     disconnect(monkeypatch, connect, ["before"])
     monkeypatch.setattr(manager, "sleep", lambda _: manage_schema(source, "01", "other"))
-    result = manage_schema(source, "01", "interrupted")
-    assert result.attempts == 2 and not result.event_ids
+    manage_schema(source, "01", "interrupted")
     assert [e["dagster_run_id"] for e in events(connect, source)] == ["other", "other"]
 
 
@@ -139,9 +140,10 @@ def test_lost_acknowledgement_with_drift_blocks_recovery(connect, source, monkey
 
 
 def test_last_attempt_allows_only_read_only_reconciliation(connect, source, monkeypatch):
-    disconnect(monkeypatch, connect, ["before", "before", "after"])
-    result = manage_schema(source, "01", "recover")
-    assert result.attempts == 3 and result.reconciled_commits == 1
+    failures = ["before", "before", "after"]
+    disconnect(monkeypatch, connect, failures)
+    manage_schema(source, "01", "recover")
+    assert not failures and len(events(connect, source)) == 2
     publish(connect, source, "B", {"fund": ["id", "x"]})
     disconnect(monkeypatch, connect, ["before"] * 3)
     with pytest.raises(PlanningError, match="Final schema verification"):
@@ -163,7 +165,7 @@ def test_unreachable_database_after_commit(connect, source, monkeypatch):
 
 def test_fail_closed():
     with pytest.raises(PlanningError, match="Partial"):
-        manager._reconcile(CommitProgress(pending=(1, 2)), [{"change_id": 1}])
+        manager._reconcile(CommitProgress(pending=(1, 2)), {1})
     for error in (errors.QueryCanceled, errors.CheckViolation, errors.InsufficientPrivilege):
         assert not manager.retryable(error())
     for error in (errors.SerializationFailure, errors.DeadlockDetected, errors.LockNotAvailable):

@@ -8,6 +8,7 @@ from psycopg import errors, sql
 
 from pe_platform import storage
 from pe_platform.warehouse import load_manager as manager
+from pe_platform.warehouse import manager as schema_manager
 from pe_platform.warehouse.load_manager import LoadBusy, manage_load
 from pe_platform.warehouse.manager import try_schema_lock
 from pe_platform.warehouse.planner import PlanningError, dry_run
@@ -75,8 +76,9 @@ def test_locks_cover_replan_and_commit_without_blocking_other_periods(
 @pytest.mark.parametrize("schema", [True, False])
 def test_contention_closes_session_without_any_writes(connect, delivery, schema, monkeypatch):
     source = delivery("A", {"fund": OLD}).source
-    delays = []
+    delays, polls = [], []
     monkeypatch.setattr(manager, "sleep", delays.append)
+    monkeypatch.setattr(schema_manager, "sleep", polls.append)
     with connect() as owner:
         if schema:
             assert try_schema_lock(owner, shared=False)
@@ -86,10 +88,27 @@ def test_contention_closes_session_without_any_writes(connect, delivery, schema,
             manage_load(source, "01", "blocked")
         assert "3 attempts, 3 lock conflicts" in exc.value.__notes__[0]
         assert len(delays) == 2 and 1 <= delays[0] <= 1.5 and 2 <= delays[1] <= 2.5
+        assert sum(polls) == (3 * schema_manager.LOCK_WAIT_SECONDS if schema else 0)
         assert dry_run(source, "01").outcome == "initial"
     with connect() as other:
         assert try_schema_lock(other, shared=False)
     assert manage_load(source, "01", "next").outcome == "initial"
+
+
+def test_new_tables_wait_for_a_running_load(connect, delivery, monkeypatch):
+    source = delivery("A", {"fund": OLD}, prepare=False).source
+    polls = []
+    with connect() as running:
+        manager._lock(running, "another", "01")
+
+        def finish(seconds):
+            polls.append(seconds)
+            if len(polls) == 40:  # Ten seconds, like the slowest real load.
+                running.close()
+
+        monkeypatch.setattr(schema_manager, "sleep", finish)
+        result = manage_load(source, "01", "patient")
+    assert len(polls) == 40 and (result.outcome, result.attempts) == ("initial", 1)
 
 
 def test_new_publication_needs_ddl_and_fresh_files(connect, delivery, monkeypatch):

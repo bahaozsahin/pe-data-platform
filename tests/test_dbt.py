@@ -7,7 +7,7 @@ import dagster as dg
 import pytest
 from psycopg import sql
 
-from pe_platform.assets import dbt
+from pe_platform.assets import dbt, dbt_form_adv
 from pe_platform.definitions import defs
 
 PROJECT = Path(__file__).parents[1] / "dbt"
@@ -101,7 +101,7 @@ def warehouse(connect):
 
 
 def build(target):
-    """Run the project like Dagster does. Return the nodes that did not pass."""
+    """Run the project like Dagster does. Return the nodes that did not pass, warnings included."""
     run = subprocess.run(
         ["dbt", "build", "--project-dir", PROJECT, "--profiles-dir", PROJECT,
          "--target-path", target, "--log-path", target],
@@ -112,7 +112,7 @@ def build(target):
     results = json.loads((target / "run_results.json").read_text())["results"]
     bad = {r["unique_id"].split(".")[2]: r["status"] for r in results
            if r["status"] not in ("success", "pass")}
-    assert (run.returncode == 0) == (not bad), run.stdout
+    assert (run.returncode == 0) == (not {*bad.values()} - {"warn"}), run.stdout
     return bad
 
 
@@ -146,6 +146,18 @@ def test_profile_warns_about_late_periods_and_jumps():
     ]
     assert dbt.unusual([before], "2026-Q1") == []
     assert dbt.unusual([], "2026-Q1") == ["no rows"]
+
+
+def test_form_adv_compares_with_the_same_month_of_the_year_before(connect, monkeypatch):
+    profile = [{"period": period, "rows": rows, "null_percent": {"state": 0}}
+               for period, rows in (("2025-02", 20), ("2025-03", 100), ("2026-02", 20), ("2026-03", 119))]
+    monkeypatch.setattr(dbt, "period_profile", lambda conn, model: profile)
+    # March always has far more filings than February, so only the late months are unusual.
+    late, = dbt_form_adv.form_adv_source_periods().metadata["unusual"].value
+    assert late.endswith("is late, the newest period is 2026-03")
+    profile[-1]["rows"] = 130
+    found = dbt_form_adv.form_adv_source_periods().metadata["unusual"].value
+    assert found == [late, "2026-03: rows changed by +30%"]
 
 
 def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
@@ -206,3 +218,12 @@ def test_build_passes_then_names_the_broken_rule(warehouse, tmp_path):
         conn.execute("""UPDATE bronze.form_d__offering SET "TOTALAMOUNTSOLD" = '100'""")
         conn.execute("""UPDATE bronze.form_adv__era_schedule_d_7b1 SET "Gross Asset Value" = '100'""")
     assert build(tmp_path) == {}
+    # One adviser row was set aside. Its fund warns and stays out, the other funds are built.
+    with warehouse() as conn:
+        conn.execute("""INSERT INTO bronze.form_adv__era_schedule_d_7b1
+                        SELECT (jsonb_populate_record(t, '{"FilingID": "2", "Fund ID": "805-2"}')).*
+                        FROM bronze.form_adv__era_schedule_d_7b1 t""")
+    assert build(tmp_path) == {"form_adv_funds_have_a_filing": "warn"}
+    with warehouse() as conn:
+        funds = conn.execute("SELECT fund_id FROM marts.fct_fund_snapshot").fetchall()
+        assert [f["fund_id"] for f in funds] == ["805-0000000001"]

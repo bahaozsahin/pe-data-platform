@@ -7,7 +7,7 @@ import pytest
 from psycopg import sql
 
 from pe_platform import storage
-from pe_platform.assets import common, warehouse_load
+from pe_platform.assets import warehouse_load
 from pe_platform.definitions import defs
 from pe_platform.warehouse.load_manager import LoadBusy
 from pe_platform.warehouse.planner import PlanningError, Revision
@@ -71,8 +71,7 @@ def test_failure_explains_planning_and_lock_errors(monkeypatch, error):
 def test_preview_apply_noop_replay_and_drift(connect, delivery, monkeypatch):
     plan = delivery("A", {"fund": pa.table({"id": ["001", None, ""]})}, prepare=False)
     source = plan.source
-    monkeypatch.setitem(common.BRONZE_FORMATS, source, (None, ","))
-    monkeypatch.setitem(common._PERIODS, source, "01")
+    monkeypatch.setitem(warehouse_load.PERIODS, source, "01")
     with monkeypatch.context() as patch:
         patch.setattr(storage, "s3_client", lambda: pytest.fail("preview downloaded data"))
         preview = execute(source, "01").output_for_node(OP)

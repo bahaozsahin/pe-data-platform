@@ -43,6 +43,17 @@ def test_form_d_links():
     ]
 
 
+def test_two_files_for_one_period_stop_the_run():
+    catalogue = _catalogue()
+    catalogue["advFilingData"]["2025"]["files"].append(
+        {"fileName": "ADV_Filing_Data_20251116_20251130.zip", "size": 5, "uploadedOn": "2025-12-01"})
+    with pytest.raises(ValueError, match="Two files for 2025-11"):
+        sources.parse_adv_catalogue(catalogue, 2025)
+    html = '<a href="/x/2025q4_d.zip"></a><a href="/x/2025q4_d_1.zip"></a>'
+    with pytest.raises(ValueError, match="Two files for 2025-Q4"):
+        sources.parse_form_d_links(html, 2025)
+
+
 @pytest.mark.parametrize("discover", [sources.discover_adv, sources.discover_form_d])
 def test_file_lookup_retries_a_network_error_but_not_a_refusal(monkeypatch, discover):
     page = '<a href="/files/2025q4_d.zip"></a>'

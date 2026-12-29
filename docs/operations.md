@@ -89,9 +89,9 @@ The dbt project is part of the image. After changing it or pulling a new version
 `docker compose up -d --build`. If the update changes the dashboard files, run `dbt_job` and then the
 [dashboard import](../README.md#try-it) too.
 
-Each run also records rows, missing values and the newest quarter in the `source_periods`
-check of each Form D staging table. It [warns about unusual values](architecture.md#source-period-tracking)
-and never blocks a build.
+Each run also records rows, missing values and the newest period in the `source_periods`
+check of each Form D staging table and of the Form ADV filings. It
+[warns about unusual values](architecture.md#source-period-tracking) and never blocks a build.
 
 ## Change the dashboard
 

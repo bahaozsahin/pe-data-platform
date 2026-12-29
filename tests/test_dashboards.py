@@ -31,3 +31,12 @@ def test_export_has_no_password_and_uses_mart_columns():
         tables = {alias: mart(name) for name, alias in re.findall(r"marts\.(\w+) (\w+)", sql or "")}
         assert not [f"{alias}.{column}" for alias, column in re.findall(r"\b([a-z])\.(\w+)", sql or "")
                     if column not in tables[alias]]
+
+    metrics = {d["uuid"]: {m["metric_name"] for m in d["metrics"]} for d in datasets}
+    charts = list((EXPORT / "charts").glob("*.yaml"))
+    assert charts
+    for path in charts:
+        chart = load(path)
+        params = chart["params"]
+        used = {*params.get("metrics", []), params.get("metric"), params.get("timeseries_limit_metric")}
+        assert used - {None} <= metrics[chart["dataset_uuid"]], path.name
