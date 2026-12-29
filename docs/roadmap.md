@@ -3,7 +3,7 @@
 | Version | Goal | Status |
 |---|---|---|
 | v1.0 | How do new private offerings, and the amounts they report sold, vary by industry and fund type? | **Done** |
-| v1.0.1 | Improve recovery and verify the documented setup from an empty installation | Verified |
+| v1.0.1 | Improve recovery and verify the documented setup from an empty installation | **Done** |
 | v1.1 | Which private funds are behind those filings, and who advises them? | **Done** |
 
 ## Done in v1.0
@@ -14,7 +14,7 @@
 - [x] Show the results in a Superset dashboard
 - [x] Prove it all [from a fresh clone](verification.md#from-a-fresh-clone)
 
-## v1.0.1 reliability and release checks
+## Done in v1.0.1, reliability and release checks
 
 - [x] Let healthy archives load when another file fails and bound the lifetime of crashed runs
 - [x] Pin Python dependencies and base images

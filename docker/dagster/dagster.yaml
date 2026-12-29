@@ -11,7 +11,7 @@ concurrency:
   runs:
     max_concurrent_runs: 2
 # Without this, a run killed by a crash keeps its slot forever, and two of them block every later run.
-# Loading all 11 ADV months took two minutes, so three hours only ends dead runs.
+# Loading 23 ADV months took under five minutes, so three hours only ends dead runs.
 run_monitoring:
   enabled: true
   max_runtime_seconds: 10800
