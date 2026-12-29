@@ -4,7 +4,7 @@
 |---|---|---|
 | v1.0 | How do new private offerings, and the amounts they report sold, vary by industry and fund type? | **Done** |
 | v1.0.1 | Improve recovery and verify the documented setup from an empty installation | Verified |
-| v1.1 | Which private funds are behind those filings, and who advises them? | In progress |
+| v1.1 | Which private funds are behind those filings, and who advises them? | **Done** |
 
 ## Done in v1.0
 
@@ -28,7 +28,7 @@
 - [x] [Check the dashboard and recovery](verification.md#browser-and-recovery-checks).
   Exercise the three filters in Chrome and recover two missing archives in a controlled run.
 
-## Next: v1.1, private funds and advisers
+## Done in v1.1, private funds and advisers
 
 Form ADV is where investment advisers describe themselves and the private funds they run. Some of
 those funds list the number of their Form D filing, which connects the two sources.
@@ -48,6 +48,10 @@ those funds list the number of their Form D filing, which connects the two sourc
 **Show it**
 
 - [x] Add [a dashboard](architecture.md#private-funds-dashboard) for advisers, fund assets and linked filings, including how complete the links are
+
+**Check it**
+
+- [x] [Install everything from a fresh clone](verification.md#v11-clean-install), load both sources and repeat all jobs
 
 The finished and planned tables are in the [data model](architecture.md#data-model).
 

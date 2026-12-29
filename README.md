@@ -211,7 +211,7 @@ trade-offs and when to revisit them.
 ## Try it
 
 You need Git, Python 3.10 or newer, and [Docker](https://docs.docker.com/get-started/get-docker/) with
-Compose. The containers peaked at about 3 GB of memory with Form D and 4 GB with Form ADV too.
+Compose. The containers peaked at about 3 GB of memory with Form D and 5 GB with Form ADV too.
 Allow extra for the build and your operating system.
 
 **1. Get the code and create your settings.** The script writes a `.env` file with random passwords.
@@ -277,6 +277,7 @@ and empty storage:
 The adviser and fund tables came later. A [separate check](docs/verification.md#adviser-and-fund-tables)
 recomputed them from the raw rows, and every fund and amount matched. All 5,109 figures compared on
 the [private funds dashboard](docs/verification.md#private-funds-dashboard) matched the SEC's original files too.
+A [clean install](docs/verification.md#v11-clean-install) with both sources gave the same results.
 
 Two things are not proven yet: the daily schedules have not run unattended for days in a row, and
 corrected Form D files were only tested with edited copies.
