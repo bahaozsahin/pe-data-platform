@@ -1,10 +1,40 @@
 # Results
 
-Start with the [release check](#v101-release-check) for the current pipeline. The
+Start with the [v1.1 clean install](#v11-clean-install) for the current pipeline and the
+[v1.0.1 release check](#v101-release-check) for the details behind it. The
 [original fresh install](#from-a-fresh-clone), [upgrade](#everything-loaded) and
 [synthetic benchmark](#loading-only-what-changed) are separate measurements.
 
 All runs used one computer with an Intel Core i9-14900HX, 32 GB RAM and a 15.5 GiB Docker limit.
+
+## v1.1 clean install
+
+On 2026-12-29 a fresh GitHub clone of
+[`1fba274`](https://github.com/bahaozsahin/pe-data-platform/commit/1fba274fc153435af790675a412c4c75ca724e1f)
+followed the [quick start](../README.md#try-it) and then [added Form ADV](operations.md#add-form-adv).
+It had its own empty storage, new passwords and other local ports. Compose supplied the SEC contact.
+
+| Step | First run | Repeat |
+|---|---:|---:|
+| Build without cached layers, base images already downloaded | 89 s | |
+| Start until Superset is healthy | 30 s | |
+| `form_d_job` | 40 s | 16 s |
+| `dbt_job` | 18 s | 17 s |
+| Dashboard import | 5 s | |
+| `form_adv_job` | 261 s | 12 s |
+| `dbt_form_adv_job` | 17 s | 18 s |
+
+- **Complete.** 11,091,964 rows in 30 periods, with 119 malformed rows set aside. That equals the
+  v1.0.1 check. The checksums recalculated from Postgres match for all 30 periods.
+- **Both dashboards are right.** All 614 figures compared on the fundraising dashboard and all 5,109 on the
+  private funds dashboard match a separate calculation from the SEC's original files.
+- **Safe to repeat.** The second run downloaded nothing. All 129 tables, including the load records,
+  kept the same content.
+- **Memory.** All containers together peaked at 2.1 GiB with Form D and 4.6 GiB with Form ADV. These are
+  samples, and they include files that Postgres keeps in memory.
+
+In the first browser test, some sessions timed out. Five had signed in at the same second while a checksum
+job read the whole database. With one sign-in and that job finished, every view loaded.
 
 ## v1.0.1 release check
 
